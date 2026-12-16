@@ -149,3 +149,18 @@ the encoder has it). The cause is scene's cache, 2 GiB a `Scene(w, h)` (one cach
 each clip's scene is built on its own. *Decision:* video does not reach into a picture's cache (the port has no knob and a sibling's
 internals stay its own); `docs/api.md` "Memory" says to build a piece's scenes from one base. *Needs from scene:* a budget for the CPU cache
 in Python (`Scene::with_cache_budget` exists in Rust), so a caller can set 256 MiB and a long single clip stops at that, not 2 GiB.
+
+## Footage: a clip fills a hole of the caller's scene (2026-12-16, BTVID-0007 slice 1)
+
+*Decided:* `Piece.footage(name, path, scene, *, into, ...)` puts footage in a picture hole of the scene the caller builds, and is the one new verb. The other
+shape considered, a footage layer in video's own `Layer`, would need video to compose it with the scene's looks (the compose port) or to mirror scene's layer API
+(refused in the architecture decision); a hole costs nothing new, since scene already takes a held picture per frame, and every scene feature applies to
+footage as to a still. The clip's time reaches the scene adapter as a parameter, `footage.time`, so the Picture port and the core's mapping are unchanged: `Piece.footage`
+is a clip whose `footage.time` is mapped from the piece's clock. *Reading:* a separate program as the encoder (same reasons), `ffprobe` once and one pulled stream per
+seek; time is the file's own frame grid (the frame shown at that second), so speed and frame-rate changes are arithmetic on the time and nothing is blended, the same
+rule as a still held across frames. A ring of the last frames serves the render's threads (the frame loop asks for times a window apart, out of order within it);
+memory is the ring. *Held at the ends:* a time outside the file gives the first or last frame, because the parameter's range holds it there (a clear frame would
+need a special case, and slice 2's transitions reading a clip a few frames past its edge look better holding it). *Decoded at the file's size:* the whole frame
+costs about the pixels of the footage (209 ms at 1080 by 1920 against 106 ms at 720 by 1280, for a 720 by 1280 canvas), so decoding at the render's size is the next cost
+win (ffmpeg's `scale`, keyed by the size `render(size)` is asked for); not done in slice 1, which the plan measured as acceptable. *Memory:* scene's cache is the growth
+(2.5 MB a frame), so the caller bounds it with `Scene.with_cache_budget` (the knob scene added after BTVID-0013 asked for it); video does not reach into it.

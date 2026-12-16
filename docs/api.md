@@ -9,7 +9,7 @@ lines of choreography.
 The examples show the designed surface; the built part is `examples/mill.py`'s calls.
 
 **What is built:** the ports and video's own types; the core (profile, spans, a song in piece time, clips with their mappings, the
-piece and its parallel frame loop, contact sheets, the camera and transitions, the ffmpeg adapter); the Python package (`Piece`, `Clip`, `Ramp`, `Profile`, spans, `Music`,
+piece and its parallel frame loop, contact sheets, the camera and transitions, the ffmpeg adapter, footage read by time); the Python package (`Piece`, `Clip`, `Ramp`, `Profile`, spans, `Music`,
 `Levels`, `render_all`, `Cut`, `Dissolve`, `Sweep`, the audio and scene compose adapters), the mill piece and its variants on it.
 
 ## Principles
@@ -42,6 +42,7 @@ piece.render("mill.mp4")
 | `Piece(profile, *, loop=False)` | an empty piece; `duration` is the soundtrack's span (or the clips' end). `loop=True` makes the clock a circle: `render` is refused (`InvalidError`), before any frame is drawn, for a clip that does not cover 0 s to `duration` (a black stretch would show at the seam), more than one clip (so no transition), a song fade above zero, or a mapping or camera signal whose value at 0 s differs from its value at `duration` by more than 1e-6 of the address's unit; the error names the clip, the address and both values. A cyclic address closes at its wrap (360 is 0). A looped piece's duration is cut down to a whole number of frames, song included. Use a span of whole bars (`bars(n)`) so the sound closes too. `copy` and `draft` keep `loop` |
 | `Piece[name] -> Clip` | the clip of that name, to `set`, `map` or `swap` it |
 | `Piece.clip(name, source, start=0.0, end=None) -> Clip` | puts a picture on the timeline (a cut from one clip to the next; overlap is refused); `source` is a scene or anything with the Picture port's methods. |
+| `Piece.footage(name, path, scene, *, into, trim=(0.0, None), speed=1.0, start=0.0) -> Clip` | a clip file on the timeline: its frames fill the picture hole `into` (a layer made with `Layer.picture(None).named(into)`) of `scene`, so the scene's looks, layers and mappings work over footage as over any picture. `trim` is seconds of the file (end `None`: its end), `speed` times the file's rate, `start` seconds of the piece; the clip lasts `(end - first) / speed`. A frame is the one the file shows at that second (a file of another frame rate needs no conversion; a moment past a transition's edge holds the first or last frame); a phone's rotation is applied; the file's sound is ignored (the soundtrack is `song`); footage is opaque where it plays (a profile with `alpha` keeps what the scene leaves clear). The clip's addresses are the scene's plus `footage.time`, which video maps. Refused: a hole the scene lacks (naming the holes), `speed` not above zero, a `trim` outside the file or with nothing in it, a file ffprobe cannot read (`PortError`). See "Footage" |
 | `Piece.song(sound, span, *, fade_in=0.0, fade_out=0.0) -> Music` | cuts the sound to `span`, fades it, puts it under the piece, returns what it knows in the piece's own time; once: a second call is an `InvalidError` (a timing variant builds the piece again) |
 | `Piece.transition(a, b, at, length, kind=Cut())` | from clip `a` to clip `b` (clips or names), centred on `at`, `length` seconds long; both clips are drawn during the window. `Cut`: the first until the middle, then the second, nothing blended (no compose call). `Dissolve`: the second fades in over the first. `Sweep(kind="light", angle=0, feather=0.15)`: a soft edge (`feather` a fraction of the long side) crosses the frame at `angle` degrees clockwise (0 left to right, 90 downwards) and shows the second clip behind it; `"light"` rides a white bar on the edge under screen blend, `"dark"` a black one. Clips need only touch (a window draws both); they may overlap only inside a transition that covers the overlap (refused otherwise, naming the call to make); two transitions do not overlap each other. The edge is straight, and the bar has no exposure lift or bloom under it |
 | `Piece.camera(dx=None, dy=None, zoom=None, rotate=None)` | one move over the finished frame; each a signal (anything `Clip.map` takes; `None` is at rest): `dx`, `dy` fractions of the long side, `zoom` one for none (above zero), `rotate` degrees clockwise about the centre; shake is a sum of signals. The compose adapter places each layer of the frame once, so no clip is drawn again and scene's cache holds; a frame whose view is at rest is not composed. A second call replaces the camera |
@@ -74,7 +75,7 @@ closes on the beat; an unknown meter raises), `whole()`, `between(start, end)`, 
 ### Mapping
 
 `clip.map(address, signal, lag=0.0)` sets the value at `address` to the signal's value at `t - lag` (a negative lag leads) for
-every frame of the clip.
+every frame of the clip. `t` is the **piece's** seconds, not the clip's: a clip placed at 3 s reads its signals from 3 s on (`Piece.footage` maps `footage.time` the same way).
 
 - The address is the picture's own, as `scene.parameters()` lists it (`logo.drawing.ring_on`). `map` and `set` take it as a string or as any object with a str `.address` (`btv.Addressed`, a typed parameter handle); the handle's address is what errors name. A number, an integer (rounded) and
   a bool take a mapped signal; a choice, a text and a picture are `set`. A **colour** is mapped through a `Ramp` (below), never as a number.
@@ -108,6 +109,30 @@ effect layer sits over other footage in an editor. The file's extension picks th
 `codec` and `depth` describe delivery files (h264, hevc) and do not apply to the two forms that keep alpha. Alpha is straight (not
 premultiplied), as ProRes 4444 and PNG hold it. A moment no clip covers is clear. A sequence that fails midway leaves the frames written so
 far. `draft` and `render_all` keep the setting. WebM (VP9) alpha for the web is not built.
+
+## Footage
+
+`piece.footage("clip", "phone.mp4", scene, into="screen", trim=(0.5, 8.0), speed=1.0)` where `scene` has `Layer.picture(None).look(glow).named("screen")`:
+the clip's frames are the picture of that hole, the effects over it are the scene's, driven as any address (`clip.map("screen.look.swell.amount",
+0.05 + 0.5 * kick)`). The hole is the contract: video never composes footage with a layer of its own, so every scene feature (fit, place, masks, looks,
+layers above and below) applies as it does to a still. `footage.time` (seconds of the file) is the one address video adds, and maps from the piece's clock; the scene
+holds the frame as a held picture. Needs `ffmpeg` and `ffprobe` (see "ffmpeg").
+
+- **Time is the file's own grid.** Frame `i` is shown from `i / rate` seconds; a time asks for the frame shown then, so speed 2 skips frames, speed 0.5
+  holds each for two, and 24 fps footage under a 30 fps piece repeats a frame every fifth; nothing is blended. A file of variable frame rate
+  is read as constant at its average rate. A time before the start or past the end holds the first or last frame.
+- **Reading is pulled.** One `ffmpeg` process streams raw RGBA as frames are asked for; a ring of the last frames (as many as fit in 256 MiB, 8 to 64: 32 frames
+  of 1080 by 1920) serves a render's several threads, which ask for times a few frames apart; a request behind the ring, or far ahead, starts the stream again
+  at that frame (a seek). Memory is the ring and nothing else, however long the clip.
+- **Colour.** ffmpeg turns the file to RGB as it tags it (BT.709 from a phone or from this package's own encoder); untagged HD footage is read as ffmpeg reads it.
+
+**Measured cost** (720 by 1280 canvas, one frame through `Piece.frame` with a bloom and an rgb split on the footage, machine load average 12 to 16, so read them as
+plus or minus 30 percent): footage of 720 by 1280: decode 2.8 ms, the frame 106 ms (p90 137); footage of 1080 by 1920 (a phone): decode 6.5 ms, the frame 209 ms (p90 248).
+The frame costs about the pixels of the *footage*, not of the canvas (a draft at 360 by 640 over 1080 by 1920 footage took 157 ms against 165 at 720 by 1280): every
+frame is a new picture, so scene hashes it and draws the layers above it again. A render of the demo (300 frames, 4 workers) took 24 s, 80 ms a frame.
+**Memory:** every distinct frame adds about 2.5 MB to scene's cache at 360 by 640 (the default 2 GiB bound: peak 676 MiB at 120 frames, 1581 MiB at 480), so give the
+scene a budget, `Scene(w, h).with_cache_budget(256 << 20)` (built before `add`, so all its scenes share it): with 64 MiB the same two renders peak at 378 and 458 MiB. The peak does not
+depend on the length of the clip any more (about 0.1 MB a frame of drift in the allocator).
 
 ## Memory
 
@@ -143,6 +168,7 @@ name no sibling's type.
 | `Music` | duration, beats, downbeats, drops, hits, sections, `band`: times in seconds and levels; an unknown measure is an error, never an empty list | audio | slice 1 |
 | `Sound` | rate, channels, duration, `cut`, `fade`, `samples`: one sound edited at a time | audio | slice 1 |
 | `Encode` | `encode(job, frames)`: a stream of frames and the soundtrack into one file, at a rate, codec and bit depth | ffmpeg, as a separate program | slice 1 |
+| `Decode` | `probe(path)` (sides as shown, rate, frame count) and `open(path, source, from)`: the frames of a clip file in order, from the one shown at `from` seconds, pulled as read | ffmpeg and ffprobe, as separate programs | footage |
 
 **What a Python object must have to be an adapter's input** (an adapter refuses a missing method by name):
 
@@ -172,7 +198,7 @@ A render pays this only for frames that are composed and drawn (a held frame is 
 ffmpeg runs as a **separate program**, never linked: the encoder port's first adapter feeds it raw 16-bit RGB frames (flattened over
 black, or 16-bit RGBA when the profile keeps alpha) on its standard input and a float WAV of the soundtrack, and ffmpeg's own scaler dithers down to the codec's 8 or 10 bits
 (BT.709, limited range, tagged so players agree). It is the program named by `BT_VIDEO_FFMPEG`, else `ffmpeg` on `PATH`; a missing
-one is a `PortError` that says so. Containers: mp4, mov (h264, hevc at 8 or 10 bits; ProRes 4444 with alpha), gif, png (one picture, or a numbered sequence). Why a program and not a library:
+one is a `PortError` that says so. Containers: mp4, mov (h264, hevc at 8 or 10 bits; ProRes 4444 with alpha), gif, png (one picture, or a numbered sequence). The same program decodes footage: `ffprobe` once per file for the shape, rate and length (it is the program beside ffmpeg, so `BT_VIDEO_FFMPEG=/opt/x/ffmpeg` means `/opt/x/ffprobe`), then `ffmpeg` writes 8-bit RGBA to a pipe, applying a phone's rotation and holding the rate constant with its `fps` filter; a missing file, a missing ffprobe and a file that holds no picture are each a `PortError` naming it. Why a program and not a library:
 [design-decisions.md](design-decisions.md).
 
 ## Dependencies
