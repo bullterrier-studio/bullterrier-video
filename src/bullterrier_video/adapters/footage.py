@@ -6,7 +6,7 @@ mapped as for any scene. The scene is only called (`parameters`, `with_values`),
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 from bullterrier_video._native import _core
@@ -20,17 +20,11 @@ __all__ = ["TIME", "FootageScene"]
 TIME = "footage.time"
 
 
-@dataclass(frozen=True)
-class _Seconds:
+def _seconds(duration: float) -> SimpleNamespace:
     """What `footage.time` says of itself: a number of seconds of the file, from its start to its end."""
-
-    max: float
-    kind: str = "float"
-    meaning: str = "the second of the file to show"
-    unit: str = "seconds"
-    min: float = 0.0
-    cyclic: bool = False
-    choices: tuple[str, ...] = ()
+    return SimpleNamespace(
+        kind="float", meaning="the second of the file to show", unit="seconds", min=0.0, max=duration, cyclic=False
+    )
 
 
 class FootageScene:
@@ -49,7 +43,7 @@ class FootageScene:
 
     def parameters(self) -> dict[str, Any]:
         """The scene's own parameters and `footage.time`."""
-        return {**self._scene.parameters(), TIME: _Seconds(max=self.footage.duration)}
+        return {**self._scene.parameters(), TIME: _seconds(self.footage.duration)}
 
     def with_values(self, values: Mapping[str, Any]) -> Any:
         """The scene with `values` and the frame of the file at `footage.time` (the first frame if it is not set)."""
