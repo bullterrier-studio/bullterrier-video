@@ -45,7 +45,7 @@ piece.render("mill.mp4")
 | `Piece.song(sound, span, *, fade_in=0.0, fade_out=0.0) -> Music` | cuts the sound to `span`, fades it, puts it under the piece, returns what it knows in the piece's own time; once: a second call is an `InvalidError` (a timing variant builds the piece again) |
 | `Piece.transition(a, b, at, length, kind=Cut())` | from clip `a` to clip `b` (clips or names), centred on `at`, `length` seconds long; both clips are drawn during the window. `Cut`: the first until the middle, then the second, nothing blended (no compose call). `Dissolve`: the second fades in over the first. `Sweep(kind="light", angle=0, feather=0.15)`: a soft edge (`feather` a fraction of the long side) crosses the frame at `angle` degrees clockwise (0 left to right, 90 downwards) and shows the second clip behind it; `"light"` rides a white bar on the edge under screen blend, `"dark"` a black one. Clips need only touch (a window draws both); they may overlap only inside a transition that covers the overlap (refused otherwise, naming the call to make); two transitions do not overlap each other. The edge is straight, and the bar has no exposure lift or bloom under it |
 | `Piece.camera(dx=None, dy=None, zoom=None, rotate=None)` | one move over the finished frame; each a signal (anything `Clip.map` takes; `None` is at rest): `dx`, `dy` fractions of the long side, `zoom` one for none (above zero), `rotate` degrees clockwise about the centre; shake is a sum of signals. The compose adapter places each layer of the frame once, so no clip is drawn again and scene's cache holds; a frame whose view is at rest is not composed. A second call replaces the camera |
-| `Piece.render(path, *, workers=None)` | the file (mp4, mov, gif or png by its extension) through ffmpeg; frames drawn on `workers` threads (`DEFAULT_WORKERS`) and handed over in order, so the file does not depend on the number; written under a temporary name and renamed when ffmpeg succeeded; a frame equal to the one before it (same clips, values and camera) is not drawn again, so a held pose or a still costs one drawing; returns `RenderStats(frames, drawn, composed)` (counts only: `composed` is the drawn frames put together by the compose adapter) |
+| `Piece.render(path, *, workers=None)` | the file (mp4, mov, gif or png by its extension; a png name holding a frame number, `logo_%04d.png`, is a sequence, one file a frame) through ffmpeg; `Profile(alpha=True)` keeps alpha: see "Transparent export"; frames drawn on `workers` threads (`DEFAULT_WORKERS`) and handed over in order, so the file does not depend on the number; written under a temporary name and renamed when ffmpeg succeeded; a frame equal to the one before it (same clips, values and camera) is not drawn again, so a held pose or a still costs one drawing; returns `RenderStats(frames, drawn, composed)` (counts only: `composed` is the drawn frames put together by the compose adapter) |
 | `Piece.draft(scale=0.5, *, fps=None)` | the same piece smaller (each side `scale` times, to the nearest even number) and, with `fps`, slower: pictures draw at any size, so a draft costs about `scale` squared of a render (the mill, 38 s: half size 7.8 s, half size at 15 fps 4.5 s, quarter size at 15 fps 1.7 s); the piece itself is unchanged |
 | `Piece.frame(t) -> ndarray` | one moment at the profile's size, float32 RGBA straight alpha |
 | `Piece.sheet(path, at, width=240, *, columns=None)` | a contact sheet (png) of chosen moments side by side (or wrapped into rows of `columns`, the last row padded), each cell drawn `width` pixels along its long side by the picture itself, so it takes a few frames' time, not a render's; a moment no clip draws is a black cell; the last frame is at `duration - 1/fps`, a moment past it is refused naming it |
@@ -68,7 +68,7 @@ that looks like silence.
 closes on the beat; an unknown meter raises), `whole()`, `between(start, end)`, `loudest(band, length)`.
 
 **Profile:** `Profile.vertical(width, fps)` (9:16, safe area 12 to 80 percent of the height), `.landscape`, `.square`; fields
-`width`, `height`, `fps`, `depth` (8 or 10 bit; delivery: 8-bit h264 is written as High profile and plays everywhere, `depth=10` plays on few phones, so use it for grading or archive, not for sending), `codec` (`h264` or `hevc`), `loudness` (LUFS, none by default), `safe`; the sides must be even. The scene's own `fit` and
+`width`, `height`, `fps`, `depth` (8 or 10 bit; delivery: 8-bit h264 is written as High profile and plays everywhere, `depth=10` plays on few phones, so use it for grading or archive, not for sending), `codec` (`h264` or `hevc`), `alpha` (keep the picture's alpha: see "Transparent export"), `loudness` (LUFS, none by default), `safe`; the sides must be even. The scene's own `fit` and
 `cover` make the crop; video never crops afterward.
 
 ### Mapping
@@ -90,8 +90,24 @@ every frame of the clip.
   is never muddy. Read in bulk like any signal (and lagged by `lag`); the picture gets a triple of floats a frame (never a hex string, so no 8-bit steps),
   and a colour parameter of the picture takes it as it takes `set`'s. `Clip.set` still takes a colour as `#rrggbb` text. Stops are checked when the
   ramp is mapped, the error naming the address. No stop positions: put a stop twice to hold a colour.
-- A moment no clip covers is black. Clips follow one another: a clip with no `end` runs to the next clip's start or the piece's end.
+- A moment no clip covers is black (clear, in a profile with `alpha`). Clips follow one another: a clip with no `end` runs to the next clip's start or the piece's end.
 - A clip is drawn outside its own span during a transition (it needs both pictures); its signals are total, so this is safe.
+
+## Transparent export
+
+`Profile(..., alpha=True)` (or `.landscape`, `.vertical`, `.square`) makes `render` keep the picture's alpha, so a logo animation or an
+effect layer sits over other footage in an editor. The file's extension picks the form:
+
+| Path | Written | Sound |
+|---|---|---|
+| `logo.mov` | ProRes 4444, 10-bit, 16-bit alpha: Resolve, Premiere, Final Cut and After Effects read it | kept, as PCM |
+| `logo_%04d.png` | one RGBA PNG a frame (`logo_0001.png`, numbered from 1; the folder must exist): every editor imports it as a sequence | none: a sequence holds no sound |
+| `logo.png` | one RGBA picture | none |
+| `logo.mp4`, `logo.gif` | **refused** (`PortError` naming `.mov` and the PNG sequence): h264, hevc and gif cannot hold alpha, and it is never faked | |
+
+`codec` and `depth` describe delivery files (h264, hevc) and do not apply to the two forms that keep alpha. Alpha is straight (not
+premultiplied), as ProRes 4444 and PNG hold it. A moment no clip covers is clear. A sequence that fails midway leaves the frames written so
+far. `draft` and `render_all` keep the setting. WebM (VP9) alpha for the web is not built.
 
 ## Soundtrack
 
@@ -146,9 +162,9 @@ A render pays this only for frames that are composed and drawn (a held frame is 
 ## ffmpeg
 
 ffmpeg runs as a **separate program**, never linked: the encoder port's first adapter feeds it raw 16-bit RGB frames (flattened over
-black) on its standard input and a float WAV of the soundtrack, and ffmpeg's own scaler dithers down to the codec's 8 or 10 bits
+black, or 16-bit RGBA when the profile keeps alpha) on its standard input and a float WAV of the soundtrack, and ffmpeg's own scaler dithers down to the codec's 8 or 10 bits
 (BT.709, limited range, tagged so players agree). It is the program named by `BT_VIDEO_FFMPEG`, else `ffmpeg` on `PATH`; a missing
-one is a `PortError` that says so. Containers: mp4, mov (h264, hevc at 8 or 10 bits), gif, png. Why a program and not a library:
+one is a `PortError` that says so. Containers: mp4, mov (h264, hevc at 8 or 10 bits; ProRes 4444 with alpha), gif, png (one picture, or a numbered sequence). Why a program and not a library:
 [design-decisions.md](design-decisions.md).
 
 ## Dependencies

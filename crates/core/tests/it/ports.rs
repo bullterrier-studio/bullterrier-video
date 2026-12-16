@@ -210,6 +210,7 @@ fn an_encoder_takes_frames_as_a_stream_and_stops_at_a_failed_frame() {
     let job = Job {
         depth: 8,
         codec: "h264",
+        alpha: false,
         path: Path::new("out.mp4"),
         fps: 30.0,
         audio: Some(Audio {

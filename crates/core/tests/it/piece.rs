@@ -961,3 +961,63 @@ fn a_looped_draft_at_another_rate_snaps_to_that_rates_frames() {
     assert_eq!(draft.frame_count().unwrap_or_else(|e| unreachable!("{e}")), 5);
     assert!((draft.duration().unwrap_or_else(|e| unreachable!("{e}")) - 5.0 / 2.6).abs() < 1e-12);
 }
+
+/// An encoder that keeps whether the job asked for alpha and the alpha of every frame's first pixel.
+#[derive(Default)]
+struct AlphaProbe {
+    asked: Mutex<Option<bool>>,
+    alphas: Mutex<Vec<f32>>,
+}
+
+impl Encode for AlphaProbe {
+    fn encode(&self, job: &Job<'_>, frames: &mut dyn Iterator<Item = Result<Frame, Error>>) -> Result<(), Error> {
+        *self.asked.lock().unwrap_or_else(PoisonError::into_inner) = Some(job.alpha);
+        for frame in frames {
+            self.alphas
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(frame?.pixels()[3]);
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn an_alpha_profile_asks_the_encoder_for_alpha_and_a_gap_is_clear_not_black() {
+    let rows = [(false, 1.0_f32), (true, 0.0)];
+    for (alpha, gap_alpha) in rows {
+        let profile = Profile::square(4, 4.0)
+            .unwrap_or_else(|e| unreachable!("{e}"))
+            .with_alpha(alpha);
+        let mut piece = Piece::new(profile);
+        piece
+            .song(
+                Arc::new(FakeMusic::of(2.0)),
+                &FakeSound::of(2.0),
+                &Span::Whole,
+                0.0,
+                0.0,
+            )
+            .unwrap_or_else(|e| unreachable!("{e}"));
+        piece
+            .clip("late", Flat::new().0, 1.0, None)
+            .and_then(|()| {
+                piece
+                    .clip_mut("late")
+                    .and_then(|c| c.set(Values::from([("level".to_string(), Value::Number(0.5))])))
+            })
+            .unwrap_or_else(|e| unreachable!("{e}"));
+        let encoder = AlphaProbe::default();
+        piece
+            .render(&encoder, Path::new("out.mov"), 2)
+            .unwrap_or_else(|e| unreachable!("{e}"));
+        let asked = *encoder.asked.lock().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(asked, Some(alpha), "the job says what the profile says");
+        let alphas = encoder.alphas.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        assert_eq!(
+            alphas,
+            [gap_alpha, gap_alpha, gap_alpha, gap_alpha, 1.0, 1.0, 1.0, 1.0],
+            "alpha {alpha}: the gap before the clip, then the drawn clip"
+        );
+    }
+}

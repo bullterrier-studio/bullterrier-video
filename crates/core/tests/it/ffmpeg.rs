@@ -42,6 +42,7 @@ fn job<'a>(path: &'a Path, audio: Option<Audio<'a>>) -> Job<'a> {
         fps: 30.0,
         depth: 8,
         codec: "h264",
+        alpha: false,
         audio,
     }
 }
@@ -154,6 +155,7 @@ fn depth_and_codec_choose_the_encoder_and_the_pixel_format() {
             fps: 24.0,
             depth,
             codec,
+            alpha: false,
             audio: None,
         };
         Ffmpeg::new(working(dir.path()))
@@ -446,5 +448,115 @@ fn odd_sides_are_fine_for_a_picture_and_a_gif_but_not_for_video() {
             .encode(&job(&out, None), &mut vec![frame(3, 5, [0.0; 4])].into_iter())
             .unwrap_or_else(|e| unreachable!("{name}: {e}"));
         assert_eq!(fs::read(&out).map(|b| b.len()).ok(), Some(3 * 5 * 6), "{name}");
+    }
+}
+
+fn alpha_job<'a>(path: &'a Path, audio: Option<Audio<'a>>) -> Job<'a> {
+    Job {
+        alpha: true,
+        ..job(path, audio)
+    }
+}
+
+#[test]
+fn alpha_frames_arrive_as_sixteen_bit_rgba_with_straight_alpha() {
+    let dir = TempDir::new().unwrap_or_else(|e| unreachable!("{e}"));
+    let out = dir.path().join("clip.mov");
+    // white at half alpha keeps its colour (no flattening); held to zero..one
+    let mut frames = vec![frame(2, 2, [1.0, 1.0, 1.0, 0.5]), frame(2, 2, [2.0, -1.0, 0.25, 7.0])].into_iter();
+    Ffmpeg::new(working(dir.path()))
+        .encode(&alpha_job(&out, None), &mut frames)
+        .unwrap_or_else(|e| unreachable!("{e}"));
+    let bytes = fs::read(&out).unwrap_or_else(|e| unreachable!("{e}"));
+    let words: Vec<u16> = bytes.chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+    assert_eq!(words.len(), 2 * 4 * 4, "two frames of four pixels, four words each");
+    assert_eq!(words[..4], [65535, 65535, 65535, 32768]);
+    assert_eq!(words[16..20], [65535, 0, 16384, 65535]);
+    assert!(has(&arguments(dir.path()), &["-pix_fmt", "rgba64le"]));
+}
+
+#[test]
+fn a_mov_with_alpha_is_prores_4444_ten_bit_with_its_soundtrack_as_pcm() {
+    let dir = TempDir::new().unwrap_or_else(|e| unreachable!("{e}"));
+    let out = dir.path().join("clip.mov");
+    let audio = Audio {
+        rate: 8000,
+        channels: 1,
+        samples: &[0.0; 4],
+    };
+    Ffmpeg::new(working(dir.path()))
+        .encode(
+            &alpha_job(&out, Some(audio)),
+            &mut vec![frame(2, 2, [0.0; 4])].into_iter(),
+        )
+        .unwrap_or_else(|e| unreachable!("{e}"));
+    let args = arguments(dir.path());
+    for sequence in [
+        &["-c:v", "prores_ks"][..],
+        &["-profile:v", "4444"],
+        &["-pix_fmt", "yuva444p10le"],
+        &["-c:a", "pcm_s24le"],
+        &["-f", "mov"],
+    ] {
+        assert!(has(&args, sequence), "{sequence:?} in {args:?}");
+    }
+    assert!(!args.iter().any(|a| a == "libx264" || a == "aac"), "{args:?}");
+}
+
+#[test]
+fn a_png_sequence_is_numbered_frames_of_rgba_and_holds_no_sound() {
+    let dir = TempDir::new().unwrap_or_else(|e| unreachable!("{e}"));
+    let out = dir.path().join("logo_%04d.png");
+    let audio = Audio {
+        rate: 8000,
+        channels: 1,
+        samples: &[0.0],
+    };
+    Ffmpeg::new(working(dir.path()))
+        .encode(
+            &alpha_job(&out, Some(audio)),
+            &mut vec![frame(3, 5, [0.0; 4])].into_iter(),
+        )
+        .unwrap_or_else(|e| unreachable!("{e}"));
+    let args = arguments(dir.path());
+    assert!(has(&args, &["-c:v", "png", "-pix_fmt", "rgba"]), "{args:?}");
+    assert!(!has(&args, &["-frames:v", "1"]), "every frame is written: {args:?}");
+    assert!(!args.iter().any(|a| a == "-c:a" || a == "wav"), "no sound: {args:?}");
+    assert_eq!(
+        args.last().map(String::as_str),
+        Some(&*out.display().to_string()),
+        "written under its own numbered names"
+    );
+}
+
+#[test]
+fn a_png_sequence_without_alpha_is_flattened_rgb() {
+    let dir = TempDir::new().unwrap_or_else(|e| unreachable!("{e}"));
+    let out = dir.path().join("logo_%04d.png");
+    Ffmpeg::new(working(dir.path()))
+        .encode(&job(&out, None), &mut vec![frame(2, 2, [0.0; 4])].into_iter())
+        .unwrap_or_else(|e| unreachable!("{e}"));
+    assert!(has(&arguments(dir.path()), &["-pix_fmt", "rgb24"]));
+}
+
+#[test]
+fn a_format_that_cannot_hold_alpha_refuses_naming_the_ones_that_can() {
+    for name in ["clip.mp4", "clip.gif"] {
+        let dir = TempDir::new().unwrap_or_else(|e| unreachable!("{e}"));
+        let out = dir.path().join(name);
+        let result = Ffmpeg::new(working(dir.path()))
+            .encode(&alpha_job(&out, None), &mut vec![frame(2, 2, [0.0; 4])].into_iter());
+        let Err(Error::Port { message, .. }) = result else {
+            unreachable!("{name}: accepted")
+        };
+        assert!(
+            message.contains(name) && message.contains(".mov") && message.contains("%04d.png"),
+            "{name}: {message}"
+        );
+        assert_eq!(
+            left_in(dir.path()),
+            vec!["fake-ffmpeg".to_string()],
+            "nothing was run or written"
+        );
     }
 }

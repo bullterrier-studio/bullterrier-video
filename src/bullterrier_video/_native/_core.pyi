@@ -15,19 +15,45 @@ def scale(value: float, factor: float) -> float: ...
 @final
 class Profile:
     def __new__(
-        cls, width: int, height: int, fps: float, *, depth: int = 8, codec: str = "h264", loudness: float | None = None
+        cls,
+        width: int,
+        height: int,
+        fps: float,
+        *,
+        depth: int = 8,
+        codec: str = "h264",
+        loudness: float | None = None,
+        alpha: bool = False,
     ) -> Profile: ...
     @staticmethod
     def vertical(
-        width: int, fps: float, *, depth: int = 8, codec: str = "h264", loudness: float | None = None
+        width: int,
+        fps: float,
+        *,
+        depth: int = 8,
+        codec: str = "h264",
+        loudness: float | None = None,
+        alpha: bool = False,
     ) -> Profile: ...
     @staticmethod
     def landscape(
-        width: int, fps: float, *, depth: int = 8, codec: str = "h264", loudness: float | None = None
+        width: int,
+        fps: float,
+        *,
+        depth: int = 8,
+        codec: str = "h264",
+        loudness: float | None = None,
+        alpha: bool = False,
     ) -> Profile: ...
     @staticmethod
     def square(
-        width: int, fps: float, *, depth: int = 8, codec: str = "h264", loudness: float | None = None
+        width: int,
+        fps: float,
+        *,
+        depth: int = 8,
+        codec: str = "h264",
+        loudness: float | None = None,
+        alpha: bool = False,
     ) -> Profile: ...
     @property
     def width(self) -> int: ...
@@ -37,6 +63,8 @@ class Profile:
     def fps(self) -> float: ...
     @property
     def depth(self) -> int: ...
+    @property
+    def alpha(self) -> bool: ...
     @property
     def codec(self) -> str: ...
     @property

@@ -95,3 +95,13 @@ fn a_scaled_profile_has_the_sides_scaled_to_the_nearest_even_number_and_keeps_th
     assert_eq!(base.with_fps(24.0).map(|p| p.fps()), Ok(24.0));
     assert!(matches!(base.with_fps(f64::NAN), Err(Error::Invalid { .. })));
 }
+
+#[test]
+fn alpha_is_off_until_asked_for_and_a_draft_keeps_it() {
+    let profile = Profile::landscape(1920, 30.0).unwrap_or_else(|e| unreachable!("{e}"));
+    assert!(!profile.alpha());
+    let clear = profile.with_alpha(true);
+    assert!(clear.alpha());
+    assert!(clear.scaled(0.5).unwrap_or_else(|e| unreachable!("{e}")).alpha());
+    assert!(clear.with_fps(12.0).unwrap_or_else(|e| unreachable!("{e}")).alpha());
+}

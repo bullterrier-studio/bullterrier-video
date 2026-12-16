@@ -8,7 +8,7 @@ use crate::types::Frame;
 /// What to write: the file, its rate and codec, and the soundtrack. The soundtrack's loudness is set by video before it gets here.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Job<'a> {
-    /// Where the file goes; its extension picks the container (`mp4`, `gif`, ...).
+    /// Where the file goes; its extension picks the container (`mp4`, `gif`, ...); a `png` name with a `%04d`-style number is a sequence, one file a frame.
     pub path: &'a Path,
     /// Frames a second.
     pub fps: f64,
@@ -16,6 +16,9 @@ pub struct Job<'a> {
     pub depth: u8,
     /// The codec by name (`h264`, ...); the encoder refuses one it does not have.
     pub codec: &'a str,
+    /// Keep the frames' alpha: the encoder writes a format that holds it (`ProRes` 4444 in `.mov`, a numbered PNG sequence) or
+    /// refuses the job, naming the ones that can. Without it frames are flattened over black.
+    pub alpha: bool,
     /// Samples of the soundtrack, interleaved, with its rate and channel count; `None` for a silent file.
     pub audio: Option<Audio<'a>>,
 }

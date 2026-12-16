@@ -46,6 +46,19 @@ dithering of its own and banding in dark gradients is decided where the colour c
 tags a player reads. The soundtrack goes in as a float WAV, padded with silence to the picture, so the two end together. The file
 is written under a temporary name and renamed when ffmpeg succeeded; a failure returns the end of ffmpeg's own message.
 
+## Transparent export: a profile flag, the form from the extension (2026-12-16, BTVID-0012)
+
+An editor needs the piece over other footage, so a render can keep alpha: `Profile(alpha=True)`; `.mov` is then ProRes 4444 and a
+`%04d` png name a PNG sequence. Options weighed: (1) *a `render(alpha=...)` argument:* the same piece would render two ways, and `draft`
+and `render_all` would each need it passed; (2) *`codec="prores"`:* alpha would be a side effect of a codec, and "ask for alpha, get a
+refusal naming what holds it" would have no request to refuse; (3) *chosen, a profile flag:* the profile already says what the output
+is, copies and drafts carry it, and the refusal (mp4, gif) is the encoder's, naming `.mov` and the sequence. *Cost:* `codec` and `depth`
+are silently not used with alpha (they describe h264 and hevc, whose defaults cannot be told from a choice); the docs say so. *The gap:*
+a moment no clip covers is clear with alpha, black without, so existing files are unchanged. *Straight alpha:* frames cross the pipe as
+rgba64le; ffmpeg's scaler makes the 4:4:4 YUV and its alpha plane (BT.709, limited range, as the other files). ProRes carries sound as PCM
+(editors expect it). A sequence is written under its own names, not aside and renamed: a failure leaves the frames written so far.
+Not built: WebM VP9 alpha (for the web), premultiplied output, 16-bit PNG.
+
 ## The frame loop (2026-11-20)
 
 Every mapped signal is read once for all the frames of its clip, on the calling thread, before any frame is drawn (control's

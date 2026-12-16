@@ -61,10 +61,11 @@ impl Profile {
         depth: u8,
         codec: &str,
         loudness: Option<f64>,
+        alpha: bool,
     ) -> PyResult<Self> {
         let mut profile = made
             .and_then(|p| p.with_depth(depth))
-            .map(|p| p.with_codec(codec))
+            .map(|p| p.with_codec(codec).with_alpha(alpha))
             .map_err(|e| raised(py, &e))?;
         if let Some(lufs) = loudness {
             profile = profile.with_loudness(lufs).map_err(|e| raised(py, &e))?;
@@ -77,7 +78,8 @@ impl Profile {
 impl Profile {
     /// A profile of `width` by `height` at `fps` frames a second; both sides must be even.
     #[new]
-    #[pyo3(signature = (width, height, fps, *, depth=8, codec="h264", loudness=None))]
+    #[pyo3(signature = (width, height, fps, *, depth=8, codec="h264", loudness=None, alpha=false))]
+    #[expect(clippy::too_many_arguments, reason = "the keywords of the Python constructor")]
     fn new(
         py: Python<'_>,
         width: u32,
@@ -86,20 +88,36 @@ impl Profile {
         depth: u8,
         codec: &str,
         loudness: Option<f64>,
+        alpha: bool,
     ) -> PyResult<Self> {
-        Self::finished(py, core::Profile::new(width, height, fps), depth, codec, loudness)
+        Self::finished(
+            py,
+            core::Profile::new(width, height, fps),
+            depth,
+            codec,
+            loudness,
+            alpha,
+        )
     }
 
     /// 9:16, `width` wide; titles are safe between 12 and 80 percent of the height.
     #[staticmethod]
-    #[pyo3(signature = (width, fps, *, depth=8, codec="h264", loudness=None))]
-    fn vertical(py: Python<'_>, width: u32, fps: f64, depth: u8, codec: &str, loudness: Option<f64>) -> PyResult<Self> {
-        Self::finished(py, core::Profile::vertical(width, fps), depth, codec, loudness)
+    #[pyo3(signature = (width, fps, *, depth=8, codec="h264", loudness=None, alpha=false))]
+    fn vertical(
+        py: Python<'_>,
+        width: u32,
+        fps: f64,
+        depth: u8,
+        codec: &str,
+        loudness: Option<f64>,
+        alpha: bool,
+    ) -> PyResult<Self> {
+        Self::finished(py, core::Profile::vertical(width, fps), depth, codec, loudness, alpha)
     }
 
     /// 16:9, `width` wide.
     #[staticmethod]
-    #[pyo3(signature = (width, fps, *, depth=8, codec="h264", loudness=None))]
+    #[pyo3(signature = (width, fps, *, depth=8, codec="h264", loudness=None, alpha=false))]
     fn landscape(
         py: Python<'_>,
         width: u32,
@@ -107,15 +125,24 @@ impl Profile {
         depth: u8,
         codec: &str,
         loudness: Option<f64>,
+        alpha: bool,
     ) -> PyResult<Self> {
-        Self::finished(py, core::Profile::landscape(width, fps), depth, codec, loudness)
+        Self::finished(py, core::Profile::landscape(width, fps), depth, codec, loudness, alpha)
     }
 
     /// Square, `width` on a side.
     #[staticmethod]
-    #[pyo3(signature = (width, fps, *, depth=8, codec="h264", loudness=None))]
-    fn square(py: Python<'_>, width: u32, fps: f64, depth: u8, codec: &str, loudness: Option<f64>) -> PyResult<Self> {
-        Self::finished(py, core::Profile::square(width, fps), depth, codec, loudness)
+    #[pyo3(signature = (width, fps, *, depth=8, codec="h264", loudness=None, alpha=false))]
+    fn square(
+        py: Python<'_>,
+        width: u32,
+        fps: f64,
+        depth: u8,
+        codec: &str,
+        loudness: Option<f64>,
+        alpha: bool,
+    ) -> PyResult<Self> {
+        Self::finished(py, core::Profile::square(width, fps), depth, codec, loudness, alpha)
     }
 
     /// Columns.
@@ -140,6 +167,12 @@ impl Profile {
     #[getter]
     fn depth(&self) -> u8 {
         self.0.depth()
+    }
+
+    /// Whether renders keep the picture's alpha (`ProRes` 4444 in a `.mov`, a numbered PNG sequence).
+    #[getter]
+    fn alpha(&self) -> bool {
+        self.0.alpha()
     }
 
     /// The codec by name.

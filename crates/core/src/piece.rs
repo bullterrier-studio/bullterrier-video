@@ -367,6 +367,7 @@ impl Piece {
             fps,
             depth: self.profile.depth(),
             codec: self.profile.codec(),
+            alpha: self.profile.alpha(),
             audio,
         };
         let gate = Gate::new(drawn_at.len(), workers * FRAMES_AHEAD_PER_WORKER);
@@ -620,11 +621,12 @@ impl Piece {
         })
     }
 
-    /// One frame: the clips' pictures with their values put together, or black where no clip is.
+    /// One frame: the clips' pictures with their values put together, or where no clip is, black (clear, in a profile that keeps alpha).
     fn draw(&self, step: &Step) -> Result<Frame, Error> {
         let (width, height) = (self.profile.width() as usize, self.profile.height() as usize);
         if step.layers.is_empty() {
-            return Frame::new(width, height, [0.0, 0.0, 0.0, 1.0].repeat(width * height));
+            let ground = [0.0, 0.0, 0.0, if self.profile.alpha() { 0.0 } else { 1.0 }];
+            return Frame::new(width, height, ground.repeat(width * height));
         }
         let mut frames = Vec::with_capacity(step.layers.len());
         for (index, values) in &step.layers {
@@ -786,6 +788,7 @@ impl Piece {
             fps: 1.0,
             depth: 8,
             codec: "h264",
+            alpha: false,
             audio: None,
         };
         encoder.encode(&job, &mut std::iter::once(Ok(sheet)))

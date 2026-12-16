@@ -4,7 +4,9 @@ library is needed."""
 
 from __future__ import annotations
 
+import shutil
 import stat
+import subprocess
 import sys
 import threading
 import types
@@ -780,3 +782,164 @@ def test_a_looped_piece_with_a_song_lasts_whole_frames_and_the_music_says_so(
     turn = piece.duration
     piece["a"].map("angle", lambda times: times * 360.0 / turn)  # closes at the piece's own duration
     assert piece.render(tmp_path / "loop.mp4").frames == 177
+
+
+# ---- transparent export: the files are read back with the real ffmpeg (skipped where it is not installed) ----------
+
+needs_ffmpeg = pytest.mark.skipif(
+    shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None, reason="needs ffmpeg and ffprobe on PATH"
+)
+CLEAR_SIDE = 8  # the left half of the logo picture is clear, the right half drawn
+SIZE = 16
+
+
+class Logo:
+    """A picture of a drawn red right half (alpha one) and a clear left half (alpha zero)."""
+
+    def parameters(self) -> dict[str, Described]:
+        return {}
+
+    def with_values(self, values: dict[str, Any]) -> Logo:
+        return self
+
+    def render(self, size: int) -> np.ndarray:
+        pixels = np.zeros((SIZE, SIZE, 4), dtype=np.float32)
+        pixels[:, CLEAR_SIDE:] = [1.0, 0.0, 0.0, 1.0]
+        return pixels
+
+
+class HalfGlass(Logo):
+    """A picture of red at half alpha everywhere: a soft edge or a glow."""
+
+    def render(self, size: int) -> np.ndarray:
+        return np.full((SIZE, SIZE, 4), [1.0, 0.0, 0.0, 0.5], dtype=np.float32)
+
+
+def logo_piece(*, start: float = 0.0, **profile: Any) -> btv.Piece:
+    piece = btv.Piece(btv.Profile(SIZE, SIZE, 4, **profile))
+    piece.clip("logo", Logo(), start=start, end=start + 1.0)
+    return piece
+
+
+def probe(path: Path, entry: str, stream: str = "v:0") -> str:
+    """One field of a stream, read by ffprobe."""
+    result = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            stream,
+            "-show_entries",
+            f"stream={entry}",
+            "-of",
+            "csv=p=0",
+            str(path),
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    return result.stdout.strip()
+
+
+def decoded(path: Path, frame: int = 0) -> np.ndarray:
+    """One frame of the file as 8-bit RGBA `(SIZE, SIZE, 4)`, decoded by ffmpeg."""
+    result = subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-i",
+            str(path),
+            "-vf",
+            f"select=eq(n\\,{frame})",
+            "-frames:v",
+            "1",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgba",
+            "-",
+        ],
+        capture_output=True,
+        check=True,
+    )
+    return np.frombuffer(result.stdout, dtype=np.uint8).reshape(SIZE, SIZE, 4)
+
+
+def assert_logo(pixels: np.ndarray) -> None:
+    """Clear (alpha near 0) where nothing is drawn, opaque red where the logo is, within the codecs' rounding."""
+    assert pixels[:, :CLEAR_SIDE, 3].max() <= 2, "the left half stays clear"
+    assert pixels[:, CLEAR_SIDE:, 3].min() >= 253, "the right half stays opaque"
+    drawn = pixels[:, CLEAR_SIDE:, :3].astype(int)
+    assert (drawn[..., 0] >= 250).all(), "red, not blended with black"
+    assert (drawn[..., 1:] <= 6).all(), "and nothing else"
+
+
+@needs_ffmpeg
+def test_a_mov_with_alpha_is_prores_4444_and_reads_back_clear_where_clear_and_opaque_where_drawn(tmp_path: Path):
+    logo_piece(alpha=True).render(tmp_path / "logo.mov")
+    assert probe(tmp_path / "logo.mov", "codec_name") == "prores"
+    assert probe(tmp_path / "logo.mov", "codec_tag_string") == "ap4h", "the 4444 profile"
+    assert probe(tmp_path / "logo.mov", "pix_fmt").startswith("yuva444p"), (
+        "4:4:4 with an alpha plane (ffprobe says 12-bit)"
+    )
+    assert_logo(decoded(tmp_path / "logo.mov"))
+    assert_logo(decoded(tmp_path / "logo.mov", frame=3))
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("name", ["glass.mov", "glass_%04d.png"])
+def test_partial_alpha_is_kept_straight_not_darkened_into_the_colour(name: str, tmp_path: Path):
+    piece = btv.Piece(btv.Profile(SIZE, SIZE, 4, alpha=True))
+    piece.clip("glass", HalfGlass(), end=1.0)
+    piece.render(tmp_path / name)
+    pixels = decoded(tmp_path / name.replace("%04d", "0001"))
+    assert abs(int(pixels[..., 3].mean()) - 128) <= 2, "half alpha"
+    assert pixels[..., 0].min() >= 250, "full red under it: straight alpha, as editors read it"
+
+
+@needs_ffmpeg
+def test_a_png_sequence_with_alpha_is_one_numbered_rgba_file_a_frame(tmp_path: Path):
+    logo_piece(alpha=True).render(tmp_path / "logo_%04d.png")
+    assert sorted(p.name for p in tmp_path.iterdir()) == [f"logo_{n:04d}.png" for n in range(1, 5)]
+    assert probe(tmp_path / "logo_0001.png", "pix_fmt") == "rgba"
+    for number in (1, 4):
+        assert_logo(decoded(tmp_path / f"logo_{number:04d}.png"))
+
+
+@needs_ffmpeg
+def test_a_moment_no_clip_covers_is_clear_in_a_file_with_alpha_and_black_without(tmp_path: Path):
+    logo_piece(start=0.5, alpha=True).render(tmp_path / "late.mov")
+    assert decoded(tmp_path / "late.mov", frame=0)[..., 3].max() <= 2, "nothing drawn at the start: clear"
+    assert decoded(tmp_path / "late.mov", frame=3)[:, CLEAR_SIDE:, 3].min() >= 253
+    logo_piece(start=0.5).render(tmp_path / "late.mp4")
+    assert probe(tmp_path / "late.mp4", "pix_fmt") == "yuv420p"
+
+
+@needs_ffmpeg
+def test_the_soundtrack_stays_in_the_mov_with_alpha(audio: FakeSound, tmp_path: Path):
+    piece = logo_piece(alpha=True)
+    piece.song(audio, btv.between(0.0, 1.0))
+    piece.render(tmp_path / "logo.mov")
+    assert probe(tmp_path / "logo.mov", "codec_name", "a:0") == "pcm_s24le"
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("name", ["logo.mp4", "logo.gif"])
+def test_a_format_that_cannot_hold_alpha_refuses_naming_the_ones_that_can(name: str, tmp_path: Path):
+    with pytest.raises(PortError, match=rf"{name}.*\.mov.*%04d\.png"):
+        logo_piece(alpha=True).render(tmp_path / name)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_profile_says_whether_it_keeps_alpha_and_a_draft_and_a_copy_keep_it():
+    assert not btv.Profile(SIZE, SIZE, 4).alpha
+    for make in (btv.Profile, btv.Profile.vertical, btv.Profile.landscape, btv.Profile.square):
+        args = (SIZE, SIZE, 4) if make is btv.Profile else (SIZE * 4, 4)
+        assert make(*args, alpha=True).alpha
+    piece = logo_piece(alpha=True)
+    assert piece.draft(0.5).profile.alpha
+    assert piece.copy().profile.alpha

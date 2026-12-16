@@ -189,6 +189,11 @@ class Piece:
     def render(self, path: str | os.PathLike[str], *, workers: int | None = None) -> RenderStats:
         """Renders the piece into the file `path` (mp4, mov, gif or png by its extension) with ffmpeg.
 
+        A profile with `alpha=True` keeps the picture's alpha. A `.mov` is then ProRes 4444 (10-bit, the soundtrack as
+        PCM); a png whose name holds a frame number (`logo_%04d.png`) is one RGBA file a frame, numbered from 1, with no
+        sound. mp4 and gif cannot hold alpha and are refused (`PortError` naming `.mov` and the PNG sequence). A
+        sequence that fails midway leaves the frames already written. A moment no clip covers is clear then, not black.
+
         Frames are drawn on `workers` threads (`DEFAULT_WORKERS` if `None`) and reach the encoder in order, so the file
         does not depend on the number. A frame equal to the one before it is not drawn again. The file appears only when
         ffmpeg succeeded. ffmpeg is the program named by `BT_VIDEO_FFMPEG`, else `ffmpeg` on `PATH`.

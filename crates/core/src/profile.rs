@@ -12,6 +12,7 @@ pub struct Profile {
     fps: f64,
     depth: u8,
     codec: String,
+    alpha: bool,
     loudness: Option<f64>,
     safe: (f64, f64),
 }
@@ -36,6 +37,7 @@ impl Profile {
             fps,
             depth: 8,
             codec: "h264".into(),
+            alpha: false,
             loudness: None,
             safe: (0.0, 1.0),
         })
@@ -83,6 +85,15 @@ impl Profile {
     #[must_use]
     pub fn with_codec(mut self, codec: &str) -> Self {
         self.codec = codec.into();
+        self
+    }
+
+    /// The same profile keeping (or, with `false`, dropping) the picture's alpha: a `.mov` is then `ProRes` 4444 and a numbered PNG
+    /// sequence holds RGBA, a moment no clip covers is clear, and a format that cannot hold alpha (mp4, gif) is refused at render.
+    /// The codec and depth describe delivery files (h264, hevc) and do not apply to those two.
+    #[must_use]
+    pub fn with_alpha(mut self, alpha: bool) -> Self {
+        self.alpha = alpha;
         self
     }
 
@@ -147,6 +158,12 @@ impl Profile {
     #[must_use]
     pub fn depth(&self) -> u8 {
         self.depth
+    }
+
+    /// Whether renders keep the picture's alpha.
+    #[must_use]
+    pub fn alpha(&self) -> bool {
+        self.alpha
     }
 
     /// The codec by name.
