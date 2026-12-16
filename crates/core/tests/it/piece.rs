@@ -351,6 +351,25 @@ fn clips_that_overlap_are_refused_naming_both() {
 }
 
 #[test]
+fn a_clip_that_ends_where_the_next_starts_is_not_an_overlap_whatever_the_rounding() {
+    // 0.1 + 0.2 is 0.30000000000000004: the clip ends a rounding error after the second starts
+    let mut piece = Piece::new(Profile::square(4, 4.0).unwrap_or_else(|e| unreachable!("{e}")));
+    piece
+        .clip("a", Flat::new().0, 0.0, Some(0.1 + 0.2))
+        .unwrap_or_else(|e| unreachable!("{e}"));
+    piece
+        .clip("b", Flat::new().0, 0.3, Some(1.0))
+        .unwrap_or_else(|e| unreachable!("{e}"));
+    for name in ["a", "b"] {
+        piece
+            .clip_mut(name)
+            .and_then(|c| c.map("level", Arc::new(FnSignal(Box::new(|t| t))), 0.0))
+            .unwrap_or_else(|e| unreachable!("{e}"));
+    }
+    render(&piece, &Collect::default(), 1).unwrap_or_else(|e| unreachable!("{e}"));
+}
+
+#[test]
 fn a_failing_frame_stops_the_encoder_and_the_error_comes_back() {
     for workers in [1, 4] {
         let encoder = Collect::default();

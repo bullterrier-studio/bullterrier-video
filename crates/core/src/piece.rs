@@ -485,7 +485,7 @@ impl Piece {
     }
 
     /// Which clip draws each moment: clips by start, an end that is not given reaching the next clip or the piece's end. An
-    /// overlap is allowed only where a transition between the two covers it.
+    /// overlap is allowed only where a transition between the two covers it; one within [`SEAM_TOLERANCE`] is rounding, not an overlap.
     fn layout(&self) -> Result<Vec<(usize, Seconds, Seconds)>, Error> {
         let duration = self.duration()?;
         let mut order: Vec<usize> = (0..self.clips.len()).collect();
@@ -497,7 +497,7 @@ impl Piece {
             let end = clip
                 .end()
                 .unwrap_or_else(|| following.map_or(duration, |n| self.clips[n].start()));
-            if let Some(n) = following.filter(|&n| end > self.clips[n].start()) {
+            if let Some(n) = following.filter(|&n| end > self.clips[n].start() + SEAM_TOLERANCE) {
                 let next = &self.clips[n];
                 let covered = self
                     .transitions
