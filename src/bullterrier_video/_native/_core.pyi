@@ -8,7 +8,7 @@ from typing import Any, final
 import numpy as np
 import numpy.typing as npt
 
-__all__ = ["Music", "Piece", "Profile", "Span", "scale"]
+__all__ = ["Footage", "Music", "Piece", "Profile", "Span", "scale"]
 
 def scale(value: float, factor: float) -> float: ...
 
@@ -98,6 +98,19 @@ class Music:
     def band(
         self, band: str, over: tuple[float, float | None] | None = None
     ) -> tuple[npt.NDArray[np.float64], float, float]: ...
+
+@final
+class Footage:
+    def __new__(cls, path: str | PathLike[str]) -> Footage: ...
+    @property
+    def width(self) -> int: ...
+    @property
+    def height(self) -> int: ...
+    @property
+    def rate(self) -> float: ...
+    @property
+    def duration(self) -> float: ...
+    def frame(self, time: float) -> npt.NDArray[np.uint8]: ...
 
 @final
 class Piece:

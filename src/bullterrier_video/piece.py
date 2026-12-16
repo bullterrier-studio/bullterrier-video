@@ -18,6 +18,7 @@ import numpy as np
 
 from ._native import _core
 from .adapters.audio import AudioMusic, AudioSound
+from .adapters.footage import TIME, FootageScene
 from .adapters.scene_compose import SceneCompose
 from .errors import BullterrierVideoError, InvalidError
 from .music import Music
@@ -164,6 +165,46 @@ class Piece:
         """
         self._native.clip(name, source, start, end)
         return Clip(self._native, name)
+
+    def footage(
+        self,
+        name: str,
+        path: str | os.PathLike[str],
+        scene: Any,
+        *,
+        into: str,
+        trim: tuple[float, float | None] = (0.0, None),
+        speed: float = 1.0,
+        start: float = 0.0,
+    ) -> Clip:
+        """Puts a clip file on the timeline as `name`: its frames fill the picture hole `into` of `scene`.
+
+        `scene` has a picture layer made as a hole (`Layer.picture(None).named(into)`), so its looks, layers and
+        mappings work over the footage as over any picture: `clip.map("glow.look.swell.amount", signal)`. The piece
+        shows the part of the file between `trim` (seconds of the file; an end of `None` is the file's end) at `speed`
+        times its own rate, from `start` seconds of the piece, and lasts `(end - first) / speed`. A frame is the one the
+        file shows at that second, so a file of another frame rate than the piece's needs no conversion; a phone's
+        rotation is applied. The file's own sound is not used (the soundtrack is `song`).
+
+        Refused: a file ffprobe cannot read (`PortError`), a hole the scene lacks, a speed that is not above zero, a
+        trim outside the file or with nothing in it. The clip's addresses are the scene's plus `footage.time`, which is
+        taken. Every frame is a new picture, so a scene's cache fills with them: bound it with
+        `Scene.with_cache_budget`. Needs ffmpeg and ffprobe (`BT_VIDEO_FFMPEG` names the first; ffprobe is beside it).
+        """
+        footage = _core.Footage(os.fspath(path))
+        picture = FootageScene(scene, footage, into)
+        first, last = trim[0], footage.duration if trim[1] is None else trim[1]
+        if not (speed > 0.0 and np.isfinite(speed)):
+            message = f"footage `{name}`: speed is a number above zero, got {speed}"
+            raise InvalidError(message)
+        if not 0.0 <= first < last <= footage.duration:
+            message = (
+                f"footage `{name}`: trim ({first}, {last}) must lie inside the file, 0 to {footage.duration:.3f} s, "
+                "and start before it ends"
+            )
+            raise InvalidError(message)
+        clip = self.clip(name, picture, start, start + (last - first) / speed)
+        return clip.map(TIME, lambda t: first + (t - start) * speed)
 
     def __getitem__(self, name: str) -> Clip:
         """The clip named `name`; an `InvalidError` lists the clips there are."""

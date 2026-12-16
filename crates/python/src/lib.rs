@@ -23,7 +23,7 @@ use error::{invalid, raised};
 #[pymodule]
 mod _core {
     #[pymodule_export]
-    use super::{Music, Piece, Profile, Span, scale};
+    use super::{Footage, Music, Piece, Profile, Span, scale};
 }
 
 /// `value` times `factor`, never a negative zero: the template's placeholder, kept until its gate proofs are rewritten for a
@@ -46,6 +46,53 @@ fn band_of(py: Python<'_>, name: &str) -> PyResult<Band> {
             py,
             format!("a band is sub, bass, low_mid, mid, high or air, got `{other}`"),
         )),
+    }
+}
+
+/// A clip file, read by time: its shape and rate, and the frame shown at a time as an 8-bit RGBA array.
+#[pyclass(frozen, name = "Footage", module = "bullterrier_video._native._core")]
+struct Footage(Arc<core::Footage>);
+
+#[pymethods]
+impl Footage {
+    /// Opens the clip in `path`; refused, naming the file, when it is missing, holds no picture or ffprobe is not installed.
+    #[new]
+    fn new(py: Python<'_>, path: PathBuf) -> PyResult<Self> {
+        let decoder = Arc::new(Ffmpeg::discover());
+        py.detach(|| core::Footage::open(decoder, path))
+            .map(|footage| Self(Arc::new(footage)))
+            .map_err(|e| raised(py, &e))
+    }
+
+    /// Columns of a frame as shown (a phone's rotation applied).
+    #[getter]
+    fn width(&self) -> usize {
+        self.0.width()
+    }
+
+    /// Rows of a frame as shown.
+    #[getter]
+    fn height(&self) -> usize {
+        self.0.height()
+    }
+
+    /// The clip's frames a second.
+    #[getter]
+    fn rate(&self) -> f64 {
+        self.0.rate()
+    }
+
+    /// How long the clip lasts, in seconds.
+    #[getter]
+    fn duration(&self) -> f64 {
+        self.0.duration()
+    }
+
+    /// The frame shown at `time` seconds, a uint8 `(height, width, 4)` array; held to the first and the last frame.
+    fn frame<'py>(&self, py: Python<'py>, time: f64) -> PyResult<Bound<'py, numpy::PyArray3<u8>>> {
+        let footage = Arc::clone(&self.0);
+        let image = py.detach(|| footage.frame(time)).map_err(|e| raised(py, &e))?;
+        PyArray1::from_slice(py, image.pixels()).reshape([image.height(), image.width(), 4])
     }
 }
 
