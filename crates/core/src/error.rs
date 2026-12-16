@@ -29,7 +29,7 @@ pub enum Error {
     },
     /// A library behind a port refused or failed; `port` names the port and `message` is what the adapter says.
     Port {
-        /// The port: `picture`, `signal`, `music`, `sound` or `encode`.
+        /// The port: `picture`, `signal`, `music`, `sound`, `encode` or `decode`.
         port: &'static str,
         /// Why, in the adapter's words (it names a missing method or a refused value).
         message: String,

@@ -19,7 +19,7 @@ const STDERR_TAIL: usize = 2000;
 /// Writes video files by running `ffmpeg`.
 #[derive(Debug, Clone)]
 pub struct Ffmpeg {
-    program: PathBuf,
+    pub(crate) program: PathBuf,
 }
 
 impl Ffmpeg {

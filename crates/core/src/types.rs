@@ -66,6 +66,54 @@ impl Frame {
     }
 }
 
+/// One decoded picture of footage: 8-bit RGBA, straight alpha, rows from the top, `width * height * 4` bytes. Cloning shares the pixels.
+#[derive(Debug, Clone)]
+pub struct Image8 {
+    width: usize,
+    height: usize,
+    pixels: Arc<[u8]>,
+}
+
+impl Image8 {
+    /// An image from its bytes.
+    ///
+    /// # Errors
+    /// [`Error::FrameShape`] when `pixels` is not `width * height * 4` bytes or a side is zero.
+    pub fn new(width: usize, height: usize, pixels: Vec<u8>) -> Result<Self, Error> {
+        let expected = width.checked_mul(height).and_then(|n| n.checked_mul(4));
+        if width == 0 || height == 0 || expected != Some(pixels.len()) {
+            return Err(Error::FrameShape {
+                width,
+                height,
+                len: pixels.len(),
+            });
+        }
+        Ok(Self {
+            width,
+            height,
+            pixels: pixels.into(),
+        })
+    }
+
+    /// Columns.
+    #[must_use]
+    pub fn width(&self) -> usize {
+        self.width
+    }
+
+    /// Rows.
+    #[must_use]
+    pub fn height(&self) -> usize {
+        self.height
+    }
+
+    /// The bytes, row by row, four to a pixel.
+    #[must_use]
+    pub fn pixels(&self) -> &[u8] {
+        &self.pixels
+    }
+}
+
 /// What a parameter takes. Only a number has a range, so a range on a text cannot be written.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]

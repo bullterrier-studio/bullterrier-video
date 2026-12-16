@@ -8,6 +8,7 @@ mod architecture;
 mod camera;
 mod clip;
 mod ffmpeg;
+mod footage;
 mod piece;
 mod ports;
 mod profile;
