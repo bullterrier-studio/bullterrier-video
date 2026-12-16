@@ -943,3 +943,65 @@ def test_a_profile_says_whether_it_keeps_alpha_and_a_draft_and_a_copy_keep_it():
     piece = logo_piece(alpha=True)
     assert piece.draft(0.5).profile.alpha
     assert piece.copy().profile.alpha
+
+
+RENDER_PEAK = """
+import resource, sys, types
+import numpy as np
+import bullterrier_video as btv
+
+SIDE, frames = 512, int(sys.argv[2])
+
+
+class Picture:
+    def __init__(self, level=0.0):
+        self.level = level
+
+    def parameters(self):
+        level = types.SimpleNamespace(kind="float", meaning="", unit="fraction", min=0.0, max=1.0, cyclic=False)
+        return {"level": level}
+
+    def with_values(self, values):
+        return Picture(values["level"])
+
+    def render(self, size):
+        return np.full((SIDE, SIDE, 4), self.level, dtype=np.float32)
+
+
+class Ramp:
+    def sample(self, times):
+        return np.asarray(times) / (frames / 4)
+
+
+piece = btv.Piece(btv.Profile(SIDE, SIDE, 4))
+piece.clip("a", Picture(), end=frames / 4).map("level", Ramp())
+assert piece.render(sys.argv[1]).drawn == frames, "every frame is a new picture"
+peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+print(peak // 1024 if sys.platform == "darwin" else peak)  # kilobytes
+"""
+
+
+def render_peak_mb(frames: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> float:
+    """The peak resident memory, in MB, of a process that renders `frames` distinct 512 by 512 frames (4 MB each)."""
+    discard = tmp_path / "discard-ffmpeg"
+    discard.write_text('#!/bin/sh\nfor a; do last="$a"; done\ncat > /dev/null\n: > "$last"\n', encoding="utf-8")
+    discard.chmod(discard.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("BT_VIDEO_FFMPEG", str(discard))
+    done = subprocess.run(
+        [sys.executable, "-c", RENDER_PEAK, str(tmp_path / "out.mp4"), str(frames)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    return int(done.stdout) / 1024
+
+
+def test_a_render_holds_no_more_memory_for_a_longer_piece(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """A picture that keeps nothing: what the render itself holds is a few frames per worker, not the piece."""
+    short = render_peak_mb(40, tmp_path, monkeypatch)
+    long = render_peak_mb(400, tmp_path, monkeypatch)
+    assert long - short < 300, (
+        f"360 more distinct frames (1440 MB if kept) grew the peak from {short:.0f} to {long:.0f} MB"
+    )

@@ -141,3 +141,11 @@ above the rounding of a periodic signal read at its last moment, below anything 
 a proof of periodicity: a signal that agrees at both ends and wanders between is allowed, because that is a loop that moves.
 Audio is not measured: the span's whole bars are the caller's, and `bars(n)` already ends on the beat.
 
+## Render memory is the pictures' cache, not the frame loop (2026-12-16)
+
+A render held about 25 MB per distinct frame and passed 4 GB at about 500. Measured: the frame loop holds nothing that grows (a picture
+with no cache peaks the same at 400 and at 1600 frames; the `Gate` window bounds frames in flight and `Ordered` drops each frame once
+the encoder has it). The cause is scene's cache, 2 GiB a `Scene(w, h)` (one cache shared by the scenes made from it), one per clip when
+each clip's scene is built on its own. *Decision:* video does not reach into a picture's cache (the port has no knob and a sibling's
+internals stay its own); `docs/api.md` "Memory" says to build a piece's scenes from one base. *Needs from scene:* a budget for the CPU cache
+in Python (`Scene::with_cache_budget` exists in Rust), so a caller can set 256 MiB and a long single clip stops at that, not 2 GiB.

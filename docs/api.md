@@ -109,6 +109,14 @@ effect layer sits over other footage in an editor. The file's extension picks th
 premultiplied), as ProRes 4444 and PNG hold it. A moment no clip covers is clear. A sequence that fails midway leaves the frames written so
 far. `draft` and `render_all` keep the setting. WebM (VP9) alpha for the web is not built.
 
+## Memory
+
+A render holds a few frames per worker and one row of numbers per frame; a picture with no cache peaks about 100 MB higher at 400 frames than at 40, and flat after. What grows is a
+picture's own cache. A scene keeps up to 2 GiB of what its layers drew (one animated logo of 500 distinct frames at 960 by 540 reaches
+2.7 GB), and every `Scene(w, h)` has a cache of its own: a piece of eight clips with eight such scenes passed 4.8 GB. Scenes made from
+one another by `add` or `with_values` share one cache, so **make every clip's scene from one base scene** (`base = Scene(w, h)`, then `base.add(...)`
+for each): the whole piece then holds one cache, and 500 distinct frames across eight clips peak at 2.5 GB.
+
 ## Soundtrack
 
 One song per piece: cut to the span, faded, set to the profile's loudness if it has one, muxed in step with the frames (the
