@@ -15,6 +15,8 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 import bullterrier_video as btv
 from bullterrier_video import InvalidError, PortError
@@ -1014,3 +1016,17 @@ def test_a_render_holds_no_more_memory_for_a_longer_piece(tmp_path: Path, monkey
     assert long - short < 300, (
         f"360 more distinct frames (1440 MB if kept) grew the peak from {short:.0f} to {long:.0f} MB"
     )
+
+
+@given(
+    t=st.floats(min_value=-1000.0, max_value=1000.0),
+    later=st.floats(min_value=0.0, max_value=10.0),
+    fps=st.sampled_from([24.0, 25.0, 29.97, 30.0, 60.0]),
+)
+def test_snap_is_the_nearest_frame_time(t: float, later: float, fps: float):
+    piece = btv.Piece(btv.Profile(32, 48, fps))
+    snapped = piece.snap(t)
+    assert abs(snapped - t) <= 0.5 / fps + 1e-9, "no further than half a frame"
+    assert abs(snapped * fps - round(snapped * fps)) < 1e-6, "a frame's own time"
+    assert piece.snap(snapped) == snapped, "snapping again changes nothing"
+    assert piece.snap(t + later) >= snapped, "a later moment is never snapped to an earlier frame"

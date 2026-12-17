@@ -9,6 +9,7 @@ piece.render("mill.mp4")
 
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -176,20 +177,26 @@ class Piece:
         trim: tuple[float, float | None] = (0.0, None),
         speed: float = 1.0,
         start: float = 0.0,
+        end: float | None = None,
     ) -> Clip:
         """Puts a clip file on the timeline as `name`: its frames fill the picture hole `into` of `scene`.
 
         `scene` has a picture layer made as a hole (`Layer.picture(None).named(into)`), so its looks, layers and
         mappings work over the footage as over any picture: `clip.map("glow.look.swell.amount", signal)`. The piece
         shows the part of the file between `trim` (seconds of the file; an end of `None` is the file's end) at `speed`
-        times its own rate, from `start` seconds of the piece, and lasts `(end - first) / speed`. A frame is the one the
-        file shows at that second, so a file of another frame rate than the piece's needs no conversion; a phone's
-        rotation is applied. The file's own sound is not used (the soundtrack is `song`).
+        times its own rate, from `start` seconds of the piece, and lasts `(trim end - first) / speed`. With `end` (the
+        piece second where the clip stops, as in `clip`) the trim's end follows from it, so a cut is two clips sharing
+        one second (`snap` puts it on a frame); give `end` or the trim's end, not both. A frame is the one the file
+        shows at that second, so a file of another frame rate than the piece's needs no conversion; a phone's rotation
+        is applied. The file's own sound is not used (the soundtrack is `song`).
 
         Refused: a file ffprobe cannot read (`PortError`), a hole the scene lacks, a speed that is not above zero, a
-        trim outside the file or with nothing in it. The clip's addresses are the scene's plus `footage.time`, which is
-        taken. Every frame is a new picture, so a scene's cache fills with them: bound it with
-        `Scene.with_cache_budget`. Needs ffmpeg and ffprobe (`BT_VIDEO_FFMPEG` names the first; ffprobe is beside it).
+        trim outside the file or with nothing in it, an `end` at or before `start`, past the file or given with a trim
+        end. In a transition's window a clip goes on past its end (the file's next frames) and the next one reaches
+        back before its start (the frames before its trim; the first frame if there are none). The clip's addresses
+        are the scene's plus `footage.time`, which is taken. Every frame is a new picture, so a scene's cache fills with
+        them: bound it with `Scene.with_cache_budget`. Needs ffmpeg and ffprobe (`BT_VIDEO_FFMPEG` names the first;
+        ffprobe is beside it).
         """
         footage = _core.Footage(os.fspath(path))
         picture = FootageScene(scene, footage, into)
@@ -197,14 +204,33 @@ class Piece:
         if not (speed > 0.0 and np.isfinite(speed)):
             message = f"footage `{name}`: speed is a number above zero, got {speed}"
             raise InvalidError(message)
+        if end is not None:
+            if trim[1] is not None:
+                message = f"footage `{name}`: `end` and the trim's end both say where the clip stops: give one"
+                raise InvalidError(message)
+            last = first + (end - start) * speed
+            if not start < end or last > footage.duration:
+                message = (
+                    f"footage `{name}`: end {end} must be after start {start} and within the file, which at trim "
+                    f"{first} and speed {speed} lasts until {start + (footage.duration - first) / speed:.3f} s"
+                )
+                raise InvalidError(message)
         if not 0.0 <= first < last <= footage.duration:
             message = (
                 f"footage `{name}`: trim ({first}, {last}) must lie inside the file, 0 to {footage.duration:.3f} s, "
                 "and start before it ends"
             )
             raise InvalidError(message)
-        clip = self.clip(name, picture, start, start + (last - first) / speed)
+        clip = self.clip(name, picture, start, start + (last - first) / speed if end is None else end)
         return clip.map(TIME, lambda t: first + (t - start) * speed)
+
+    def snap(self, t: float) -> float:
+        """The frame time nearest `t` seconds: `round(t * fps) / fps`, a moment the piece draws a frame at.
+
+        A cut at a beat is snapped so the clip before ends on a frame and the one after starts on one: the last frame
+        of the first is the one before the beat, the first of the second is the one at it.
+        """
+        return math.floor(t * self.profile.fps + 0.5) / self.profile.fps
 
     def __getitem__(self, name: str) -> Clip:
         """The clip named `name`; an `InvalidError` lists the clips there are."""

@@ -28,9 +28,14 @@ bts = pytest.importorskip("bullterrier_scene")
 WIDTH, HEIGHT, FPS = 32, 48, 24
 
 
-def make_clip(path: Path, count: int, fps: int = FPS) -> Path:
-    """`count` frames, frame `i` the grey `10 * (i % 24 + 1)`, written as BT.709 h264 the way the encoder writes it."""
-    raw = b"".join(np.full((HEIGHT, WIDTH, 3), 10 * (i % 24 + 1), np.uint8).tobytes() for i in range(count))
+def make_clip(path: Path, count: int, fps: int = FPS, *, green: bool = True) -> Path:
+    """`count` frames, frame `i` the grey `10 * (i % 24 + 1)`, written as BT.709 h264 the way the encoder writes it.
+
+    Without `green` the clip is magenta, so a frame says which clip it is from (green) and which frame (red)."""
+    channels = np.array([1, 1 if green else 0, 1], np.uint8)
+    raw = b"".join(
+        (np.full((HEIGHT, WIDTH, 3), 10 * (i % 24 + 1), np.uint8) * channels).tobytes() for i in range(count)
+    )
     subprocess.run(
         [
             *("ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{WIDTH}x{HEIGHT}"),
@@ -59,6 +64,12 @@ def shown(piece: btv.Piece, t: float) -> int:
     """Which frame of the file the piece shows at `t`: the grey of its middle pixel, read back."""
     grey = round(float(piece.frame(t)[HEIGHT // 2, WIDTH // 2, 0]) * 255)
     return (grey + 5) // 10 - 1
+
+
+def seen(piece: btv.Piece, t: float, column: int = WIDTH // 2) -> str:
+    """Which clip and frame the piece shows at `t` in `column`: `A7` is the grey clip's frame 7, `B3` the magenta's."""
+    red, green, _ = (round(float(v) * 255) for v in piece.frame(t)[HEIGHT // 2, column, :3])
+    return f"{'A' if green > 5 else 'B'}{(red + 5) // 10 - 1}"
 
 
 @pytest.fixture(scope="module")
@@ -205,3 +216,151 @@ def test_a_render_of_footage_holds_no_more_memory_for_a_longer_clip_under_a_cach
     short = peak_mb(source, 120, 64, tmp_path / "short.mp4")
     long = peak_mb(source, 480, 64, tmp_path / "long.mp4")
     assert long - short < 200, f"360 more frames grew the peak from {short:.0f} to {long:.0f} MB"
+
+
+@pytest.fixture(scope="module")
+def grey48(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Two seconds at 24 fps (the grey code repeats every 24 frames): clip A of a cut."""
+    return make_clip(tmp_path_factory.mktemp("cuts") / "grey48.mp4", 48)
+
+
+@pytest.fixture(scope="module")
+def magenta48(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Two seconds at 24 fps, magenta: clip B of a cut."""
+    return make_clip(tmp_path_factory.mktemp("cuts") / "magenta48.mp4", 48, green=False)
+
+
+@pytest.mark.parametrize(
+    ("options", "at", "frame"),
+    [
+        pytest.param(
+            {"start": 1.0, "end": 1.5}, 1.0 + 11 / 24, 11, id="a clip that ends at 1.5 shows its 12th frame last"
+        ),
+        pytest.param(
+            {"trim": (0.25, None), "start": 1.0, "end": 1.25, "speed": 2.0}, 1.0 + 5 / 24, 16, id="with trim and speed"
+        ),
+        pytest.param({"end": 0.5, "speed": 0.5}, 7 / 24, 3, id="at half speed the end is a quarter of the file"),
+    ],
+)
+def test_end_is_the_piece_second_where_the_clip_stops(clip24: Path, options: dict[str, Any], at: float, frame: int):
+    piece = piece_of(clip24, **options)
+    assert shown(piece, at) == frame
+    assert piece.duration == pytest.approx(options["end"])
+
+
+@pytest.mark.parametrize(
+    ("options", "words"),
+    [
+        pytest.param(
+            {"end": 0.5, "trim": (0.0, 0.5)}, "end.*trim", id="end and the trim's end both say where it stops"
+        ),
+        pytest.param({"end": 1.0, "start": 1.0}, "end", id="an end at the start has nothing in it"),
+        pytest.param({"end": 0.5, "start": 1.0}, "end", id="an end before the start"),
+        pytest.param({"end": 1.5}, "end", id="an end past the file"),
+        pytest.param({"end": 0.75, "speed": 2.0}, "end", id="an end past the file at speed 2"),
+    ],
+)
+def test_an_end_the_clip_cannot_have_is_refused_naming_it(clip24: Path, options: dict[str, Any], words: str):
+    with pytest.raises(InvalidError, match=words):
+        piece_of(clip24, **options)
+
+
+def cut(a: Path, b: Path, at: float, a_options: dict[str, Any], b_options: dict[str, Any]) -> btv.Piece:
+    """A piece of clip A until `at` snapped to the piece's frames, then clip B, both over one shared scene."""
+    piece = btv.Piece(btv.Profile(WIDTH, HEIGHT, FPS))
+    base = scene()
+    cut_at = piece.snap(at)
+    piece.footage("a", a, base, into="screen", end=cut_at, **a_options)
+    piece.footage("b", b, base, into="screen", start=cut_at, **b_options)
+    return piece
+
+
+@pytest.mark.parametrize(
+    ("at", "a_options", "b_options", "before", "after"),
+    [
+        pytest.param(0.4, {}, {}, "A9", "B0", id="0.4 s snaps to frame 10: A's 10th frame last, B's first"),
+        pytest.param(0.41, {}, {}, "A9", "B0", id="a cut a little late snaps to the same frame"),
+        pytest.param(0.43, {}, {}, "A9", "B0", id="and so does one a little early"),
+        pytest.param(
+            0.4,
+            {"speed": 2.0},
+            {"speed": 0.5},
+            "A18",
+            "B0",
+            id="A at speed 2 skips on, B at half speed starts at its first",
+        ),
+        pytest.param(
+            0.4, {"trim": (0.5, None)}, {"trim": (0.25, None)}, "A21", "B6", id="trims start each clip where they say"
+        ),
+    ],
+)
+def test_the_frame_before_a_snapped_cut_is_the_first_clip_and_the_frame_at_it_the_second(
+    grey48: Path,
+    magenta48: Path,
+    at: float,
+    a_options: dict[str, Any],
+    b_options: dict[str, Any],
+    before: str,
+    after: str,
+):
+    piece = cut(grey48, magenta48, at, a_options, b_options)
+    cut_frame = round(at * FPS)
+    assert seen(piece, (cut_frame - 1) / FPS) == before
+    assert seen(piece, cut_frame / FPS) == after
+
+
+# A transition over a cut at 1.0 s, half a second long: its window is 0.75 to 1.25 s. A runs on past its end (the file
+# has its next frames) and B reaches back before its start (the file has the frames before its trim): both are real.
+def transitioned(grey48: Path, magenta48: Path, kind: Any) -> btv.Piece:
+    piece = cut(grey48, magenta48, 1.0, {}, {"trim": (0.5, None)})
+    return piece.transition("a", "b", 1.0, 0.5, kind)
+
+
+@pytest.mark.parametrize(
+    ("t", "expected"),
+    [
+        pytest.param(18 / 24, (190, 190), id="the window opens on A alone: its frame 18"),
+        pytest.param(
+            24 / 24,
+            (70, 5),
+            id="halfway the two are averaged: A runs past its trim to its frame 24 (grey 10), B starts at 12 (130)",
+        ),
+        pytest.param(30 / 24, (190, 0), id="the window closes on B alone: its frame 18"),
+    ],
+)
+def test_a_dissolve_over_a_cut_blends_the_frames_both_clips_really_have(
+    grey48: Path, magenta48: Path, t: float, expected: tuple[int, int]
+):
+    piece = transitioned(grey48, magenta48, btv.Dissolve())
+    red, green, _ = (round(float(v) * 255) for v in piece.frame(t)[HEIGHT // 2, WIDTH // 2, :3])
+    assert (red, green) == pytest.approx(expected, abs=6)
+
+
+@pytest.mark.parametrize(
+    ("t", "left", "right"),
+    [
+        pytest.param(18 / 24, "A18", "A18", id="a sweep opens on A alone"),
+        pytest.param(21 / 24, "B9", "A21", id="B's side shows the frames before B's start, A's the frames it has"),
+        pytest.param(
+            27 / 24,
+            "B15",
+            "A3",
+            id="A's side shows the frames past A's end: frame 27, whose grey is the code's 3 again",
+        ),
+        pytest.param(30 / 24, "B18", "B18", id="and closes on B alone"),
+    ],
+)
+def test_a_sweep_over_a_cut_shows_each_clip_on_its_side_of_the_edge(
+    grey48: Path, magenta48: Path, t: float, left: str, right: str
+):
+    piece = transitioned(grey48, magenta48, btv.Sweep("light", angle=0.0, feather=0.15))
+    assert (seen(piece, t, 0), seen(piece, t, WIDTH - 1)) == (left, right)
+
+
+def test_a_piece_of_cuts_and_transitions_is_the_same_file_on_one_worker_and_four(
+    grey48: Path, magenta48: Path, tmp_path: Path
+):
+    piece = transitioned(grey48, magenta48, btv.Dissolve())
+    piece.render(tmp_path / "one.mp4", workers=1)
+    piece.render(tmp_path / "four.mp4", workers=4)
+    assert (tmp_path / "one.mp4").read_bytes() == (tmp_path / "four.mp4").read_bytes()
