@@ -404,3 +404,37 @@ def test_a_piece_of_many_clips_holds_no_more_memory_than_one_of_few(tmp_path: Pa
 
     few, many = peak(2), peak(8)
     assert many - few < 300, f"six more clips grew the peak from {few:.0f} to {many:.0f} MB"
+
+
+SHEET = """
+import os, subprocess, sys
+import bullterrier_scene as bts
+import bullterrier_video as btv
+
+path, clips = sys.argv[1], int(sys.argv[2])
+scene = bts.Scene(90, 160).add(bts.Layer.picture(None).named("screen"))
+piece = btv.Piece(btv.Profile(90, 160, 30))
+for i in range(clips):  # the same file as clips of their own: each opens a decoder when asked
+    piece.footage(f"c{i}", path, scene, into="screen", trim=(0.0, 1.0), start=float(i))
+piece.sheet(sys.argv[3], [i + 0.5 for i in range(clips)], 60)
+alive = subprocess.run(["pgrep", "-P", str(os.getpid()), "-f", "ffmpeg"], capture_output=True, text=True, check=False)
+print(len(alive.stdout.split()))
+"""
+
+
+def test_a_contact_sheet_over_many_clips_leaves_only_a_few_decoders_running(tmp_path: Path):
+    """Each clip asked for one frame has its own ffmpeg waiting for the next; the decoders open at once are bounded."""
+    source = tmp_path / "moving.mp4"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=360x640:rate=30", "-t", "2", str(source)],
+        check=True,
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", SHEET, str(source), "14", str(tmp_path / "sheet.png")],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert int(done.stdout) <= 6, f"{done.stdout.strip()} ffmpeg processes are still running after the sheet"

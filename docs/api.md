@@ -150,12 +150,12 @@ depend on the length of the clip any more (about 0.1 MB a frame of drift in the 
 A cut is two footage clips sharing one second, snapped to a frame; the beat is a number the song already gives (`m.downbeats`, `m.drop`):
 
 ```python
-base = Scene(w, h).with_cache_budget(256 << 20)          # one scene, so one cache, for every clip
+base = Scene(w, h).with_cache_budget(256 << 20)  # one scene, so one cache, for every clip
 scene = base.add(Layer.picture(None).fit(...).look(look).named("screen"))
 cuts = [piece.snap(t) for t in (0.0, *m.downbeats[:4], piece.duration)]
 for i, (a, b) in enumerate(zip(cuts, cuts[1:])):
     piece.footage(f"c{i}", files[i % 3], scene, into="screen", trim=(first[i], None), start=a, end=b)
-piece.transition("c1", "c2", cuts[2], 0.25, btv.Dissolve())     # centred on the beat, as for any clip
+piece.transition("c1", "c2", cuts[2], 0.25, btv.Dissolve())  # centred on the beat, as for any clip
 ```
 
 - **A cut on a frame.** The frame before `snap(t)` is the first clip's last, the frame at it the second's first (tested with `end`, trim and speed).
@@ -165,7 +165,7 @@ piece.transition("c1", "c2", cuts[2], 0.25, btv.Dissolve())     # centred on the
   leaves room: `trim=(0.5, None)` gives the second a half second of lead-in. Both decoders run in the window, so a frame there costs a second footage
   frame and a compose: 64 ms a frame against 44 ms in the cuts (6 clips of 2 s, 1080 by 1920 footage under a 720 by 1280 canvas, load average 17 to 22).
 - **Memory does not grow with the clips.** A clip not asked for in the last 32 calls (to any clip: a render's threads are a few frames apart) gives up
-  its ring and closes its ffmpeg; asked again, it reads from a seek and the frames are the same. Measured, 1080 by 1920 clips of 2 s, peak resident
+  its ring and closes its ffmpeg, and at most six ffmpeg processes run at once (a contact sheet over many clips closes the stalest); asked again, a clip reads from a seek and the frames are the same. Measured, 1080 by 1920 clips of 2 s, peak resident
   before and after: 1 clip 818 / 736 MiB, 3 clips 1213 / 1143, 6 clips 1382 / 1254, 8 clips 1510 / 1156 (a clip kept about 100 MiB of ring, and a stream
   that had stopped being read). The rest is scene's cache (bound it as above). The sound of a clip is not used, only the song's.
 

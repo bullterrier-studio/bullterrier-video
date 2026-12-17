@@ -31,6 +31,11 @@ const RING_MOST: usize = 64;
 /// only opens its decoder again (a seek), the frames it gives unchanged.
 const IDLE_CALLS: u64 = 32;
 
+/// The most decoders (ffmpeg processes, each holding a few frames and threads of its own) open at once across clips: a clip that
+/// opens one beyond this closes the least recently asked clip's. A render needs two (a transition), a contact sheet asks every
+/// clip once and would leave one a clip.
+const MAX_DECODERS: usize = 6;
+
 /// How often, in calls, the clips are checked for idleness.
 const IDLE_CHECK: u64 = 8;
 
@@ -57,6 +62,17 @@ pub struct Footage {
 struct Held {
     last_call: AtomicU64,
     state: Mutex<State>,
+}
+
+impl Held {
+    /// Drops the decoder and the ring, unless a thread is reading this clip at this moment (it is not idle then).
+    fn release(&self) {
+        if let Ok(mut state) = self.state.try_lock() {
+            state.reading = None;
+            state.ring.clear();
+            state.ring.shrink_to_fit();
+        }
+    }
 }
 
 struct State {
@@ -150,6 +166,7 @@ impl Footage {
             .as_ref()
             .is_some_and(|reading| (reading.next..reading.next + self.kept).contains(&wanted));
         if !continues {
+            close_beyond(MAX_DECODERS - 1);
             #[expect(clippy::cast_precision_loss, reason = "a frame index is far below 2^52")]
             let from = wanted as f64 / self.source.rate;
             let frames = self.decoder.open(&self.path, &self.source, from)?;
@@ -200,12 +217,24 @@ impl Footage {
 fn release_idle(now: u64) {
     let open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
     for held in open.iter().filter_map(Weak::upgrade) {
-        if now.saturating_sub(held.last_call.load(Ordering::Relaxed)) > IDLE_CALLS
-            && let Ok(mut state) = held.state.try_lock()
-        {
-            state.reading = None;
-            state.ring.clear();
-            state.ring.shrink_to_fit();
+        if now.saturating_sub(held.last_call.load(Ordering::Relaxed)) > IDLE_CALLS {
+            held.release();
         }
+    }
+}
+
+/// Closes the decoder and drops the ring of every clip but the `keep` most recently asked among those with a decoder open. The clip
+/// calling holds its own lock, so it is never among them.
+fn close_beyond(keep: usize) {
+    let open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut reading: Vec<_> = open
+        .iter()
+        .filter_map(Weak::upgrade)
+        .filter(|held| held.state.try_lock().is_ok_and(|state| state.reading.is_some()))
+        .map(|held| (held.last_call.load(Ordering::Relaxed), held))
+        .collect();
+    reading.sort_by_key(|(last_call, _)| std::cmp::Reverse(*last_call));
+    for (_, held) in reading.iter().skip(keep) {
+        held.release();
     }
 }
