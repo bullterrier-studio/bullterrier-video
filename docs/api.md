@@ -42,7 +42,8 @@ piece.render("mill.mp4")
 | `Piece(profile, *, loop=False)` | an empty piece; `duration` is the soundtrack's span (or the clips' end). `loop=True` makes the clock a circle: `render` is refused (`InvalidError`), before any frame is drawn, for a clip that does not cover 0 s to `duration` (a black stretch would show at the seam), more than one clip (so no transition), a song fade above zero, or a mapping or camera signal whose value at 0 s differs from its value at `duration` by more than 1e-6 of the address's unit; the error names the clip, the address and both values. A cyclic address closes at its wrap (360 is 0). A looped piece's duration is cut down to a whole number of frames, song included. Use a span of whole bars (`bars(n)`) so the sound closes too. `copy` and `draft` keep `loop` |
 | `Piece[name] -> Clip` | the clip of that name, to `set`, `map` or `swap` it |
 | `Piece.clip(name, source, start=0.0, end=None) -> Clip` | puts a picture on the timeline (a cut from one clip to the next; overlap is refused); `source` is a scene or anything with the Picture port's methods. |
-| `Piece.footage(name, path, scene, *, into, trim=(0.0, None), speed=1.0, start=0.0) -> Clip` | a clip file on the timeline: its frames fill the picture hole `into` (a layer made with `Layer.picture(None).named(into)`) of `scene`, so the scene's looks, layers and mappings work over footage as over any picture. `trim` is seconds of the file (end `None`: its end), `speed` times the file's rate, `start` seconds of the piece; the clip lasts `(end - first) / speed`. A frame is the one the file shows at that second (a file of another frame rate needs no conversion; a moment past a transition's edge holds the first or last frame); a phone's rotation is applied; the file's sound is ignored (the soundtrack is `song`); footage is opaque where it plays (a profile with `alpha` keeps what the scene leaves clear). The clip's addresses are the scene's plus `footage.time`, which video maps. Refused: a hole the scene lacks (naming the holes), `speed` not above zero, a `trim` outside the file or with nothing in it, a file ffprobe cannot read (`PortError`). See "Footage" |
+| `Piece.footage(name, path, scene, *, into, trim=(0.0, None), speed=1.0, start=0.0, end=None) -> Clip` | a clip file on the timeline: its frames fill the picture hole `into` (a layer made with `Layer.picture(None).named(into)`) of `scene`, so the scene's looks, layers and mappings work over footage as over any picture. `trim` is seconds of the file (end `None`: its end), `speed` times the file's rate, `start` seconds of the piece; the clip lasts `(trim end - first) / speed`, or until `end` (piece seconds, as in `Piece.clip`; it sets the trim's end, so give one of the two). See "Cuts on the beat". A frame is the one the file shows at that second (a file of another frame rate needs no conversion; a moment past a transition's edge holds the first or last frame); a phone's rotation is applied; the file's sound is ignored (the soundtrack is `song`); footage is opaque where it plays (a profile with `alpha` keeps what the scene leaves clear). The clip's addresses are the scene's plus `footage.time`, which video maps. Refused: a hole the scene lacks (naming the holes), `speed` not above zero, a `trim` outside the file or with nothing in it, an `end` at or before `start`, past the file or given with a trim end, a file ffprobe cannot read (`PortError`). See "Footage" |
+| `Piece.snap(t) -> float` | the frame time nearest `t` seconds, `round(t * fps) / fps` (ties go later): the second a frame is drawn at. A cut at a beat is snapped, so the clip before ends on a frame and the one after starts on one. See "Cuts on the beat" |
 | `Piece.song(sound, span, *, fade_in=0.0, fade_out=0.0) -> Music` | cuts the sound to `span`, fades it, puts it under the piece, returns what it knows in the piece's own time; once: a second call is an `InvalidError` (a timing variant builds the piece again) |
 | `Piece.transition(a, b, at, length, kind=Cut())` | from clip `a` to clip `b` (clips or names), centred on `at`, `length` seconds long; both clips are drawn during the window. `Cut`: the first until the middle, then the second, nothing blended (no compose call). `Dissolve`: the second fades in over the first. `Sweep(kind="light", angle=0, feather=0.15)`: a soft edge (`feather` a fraction of the long side) crosses the frame at `angle` degrees clockwise (0 left to right, 90 downwards) and shows the second clip behind it; `"light"` rides a white bar on the edge under screen blend, `"dark"` a black one. Clips need only touch (a window draws both); they may overlap only inside a transition that covers the overlap (refused otherwise, naming the call to make); two transitions do not overlap each other. The edge is straight, and the bar has no exposure lift or bloom under it |
 | `Piece.camera(dx=None, dy=None, zoom=None, rotate=None)` | one move over the finished frame; each a signal (anything `Clip.map` takes; `None` is at rest): `dx`, `dy` fractions of the long side, `zoom` one for none (above zero), `rotate` degrees clockwise about the centre; shake is a sum of signals. The compose adapter places each layer of the frame once, so no clip is drawn again and scene's cache holds; a frame whose view is at rest is not composed. A second call replaces the camera |
@@ -142,6 +143,31 @@ frame is a new picture, so scene hashes it and draws the layers above it again. 
 **Memory:** every distinct frame adds about 2.5 MB to scene's cache at 360 by 640 (the default 2 GiB bound: peak 676 MiB at 120 frames, 1581 MiB at 480), so give the
 scene a budget, `Scene(w, h).with_cache_budget(256 << 20)` (built before `add`, so all its scenes share it): with 64 MiB the same two renders peak at 378 and 458 MiB. The peak does not
 depend on the length of the clip any more (about 0.1 MB a frame of drift in the allocator).
+
+
+### Cuts on the beat
+
+A cut is two footage clips sharing one second, snapped to a frame; the beat is a number the song already gives (`m.downbeats`, `m.drop`):
+
+```python
+base = Scene(w, h).with_cache_budget(256 << 20)          # one scene, so one cache, for every clip
+scene = base.add(Layer.picture(None).fit(...).look(look).named("screen"))
+cuts = [piece.snap(t) for t in (0.0, *m.downbeats[:4], piece.duration)]
+for i, (a, b) in enumerate(zip(cuts, cuts[1:])):
+    piece.footage(f"c{i}", files[i % 3], scene, into="screen", trim=(first[i], None), start=a, end=b)
+piece.transition("c1", "c2", cuts[2], 0.25, btv.Dissolve())     # centred on the beat, as for any clip
+```
+
+- **A cut on a frame.** The frame before `snap(t)` is the first clip's last, the frame at it the second's first (tested with `end`, trim and speed).
+  A clip's own speed and trim decide which frames of its file play; `end` only says when it stops.
+- **A transition window shows real frames of both.** The first clip's time runs on past its end (the file's next frames, held at its last
+  if the file ends), the second's runs back before its start (the frames before its trim, the first frame if there are none), so plan a trim that
+  leaves room: `trim=(0.5, None)` gives the second a half second of lead-in. Both decoders run in the window, so a frame there costs a second footage
+  frame and a compose: 64 ms a frame against 44 ms in the cuts (6 clips of 2 s, 1080 by 1920 footage under a 720 by 1280 canvas, load average 17 to 22).
+- **Memory does not grow with the clips.** A clip not asked for in the last 32 calls (to any clip: a render's threads are a few frames apart) gives up
+  its ring and closes its ffmpeg; asked again, it reads from a seek and the frames are the same. Measured, 1080 by 1920 clips of 2 s, peak resident
+  before and after: 1 clip 818 / 736 MiB, 3 clips 1213 / 1143, 6 clips 1382 / 1254, 8 clips 1510 / 1156 (a clip kept about 100 MiB of ring, and a stream
+  that had stopped being read). The rest is scene's cache (bound it as above). The sound of a clip is not used, only the song's.
 
 ## Memory
 
