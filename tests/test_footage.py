@@ -364,3 +364,43 @@ def test_a_piece_of_cuts_and_transitions_is_the_same_file_on_one_worker_and_four
     piece.render(tmp_path / "one.mp4", workers=1)
     piece.render(tmp_path / "four.mp4", workers=4)
     assert (tmp_path / "one.mp4").read_bytes() == (tmp_path / "four.mp4").read_bytes()
+
+
+PILE = """
+import resource, sys
+import bullterrier_scene as bts
+import bullterrier_video as btv
+
+path, clips, out = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+scene = bts.Scene(360, 640).with_cache_budget(64 << 20).add(bts.Layer.picture(None).named("screen"))
+piece = btv.Piece(btv.Profile(360, 640, 30))
+for i in range(clips):  # the same file as clips of their own: each has a decoder and a ring
+    piece.footage(f"c{i}", path, scene, into="screen", trim=(0.0, 2.0), start=2.0 * i)
+assert piece.render(out).frames == 60 * clips
+peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+print(peak // 1024 if sys.platform == "darwin" else peak)  # kilobytes
+"""
+
+
+def test_a_piece_of_many_clips_holds_no_more_memory_than_one_of_few(tmp_path: Path):
+    """A clip that has played out keeps nothing: its ring is released and its ffmpeg closed. Measured before: clips of
+    two seconds at 720 by 1280, each ring 220 MB, the peak grew 150 MB a clip."""
+    source = tmp_path / "moving.mp4"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=720x1280:rate=30", "-t", "2", str(source)],
+        check=True,
+    )
+
+    def peak(clips: int) -> float:
+        done = subprocess.run(
+            [sys.executable, "-c", PILE, str(source), str(clips), str(tmp_path / f"{clips}.mp4")],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+        assert done.returncode == 0, done.stderr
+        return int(done.stdout) / 1024
+
+    few, many = peak(2), peak(8)
+    assert many - few < 300, f"six more clips grew the peak from {few:.0f} to {many:.0f} MB"

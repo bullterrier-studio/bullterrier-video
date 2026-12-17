@@ -3,11 +3,13 @@
 //! Frames are pulled, not scheduled: a request inside what is already read costs nothing, a request a little ahead reads forward
 //! through the decoder, and a request behind or far ahead opens the decoder again at that frame (a seek). A ring of the last frames
 //! read serves the several threads of a render, which ask for times that differ by a few frames. Memory is the ring and nothing else,
-//! however long the clip.
+//! however long the clip, and a clip nobody asks for any more gives its ring and its decoder back, so a piece of many clips holds
+//! the rings of the few being played.
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use crate::error::Error;
 use crate::ports::{Decode, Source};
@@ -23,6 +25,21 @@ const RING_LEAST: usize = 8;
 /// The most frames the ring keeps, however small they are: a render thread is never more than a few dozen frames from another.
 const RING_MOST: usize = 64;
 
+/// A clip is idle when this many calls to [`Footage::frame`] (to every clip of the process) have passed since it was last asked: its
+/// ring and decoder are released then. A render's threads (a few, drawing frames in order) are a handful of frames apart, and a
+/// frame in a transition asks two clips, so thirty-two calls is a clip no thread needs any more; one that is asked again after all
+/// only opens its decoder again (a seek), the frames it gives unchanged.
+const IDLE_CALLS: u64 = 32;
+
+/// How often, in calls, the clips are checked for idleness.
+const IDLE_CHECK: u64 = 8;
+
+/// Calls to [`Footage::frame`] so far, in the whole process: the clock of idleness (a count, not time).
+static CALLS: AtomicU64 = AtomicU64::new(0);
+
+/// Every open clip, so that an idle one can be found and released.
+static OPEN: Mutex<Vec<Weak<Held>>> = Mutex::new(Vec::new());
+
 /// A time is nudged this far into its frame (a millionth of one) so that `5 / 24` s is frame 5, not the one before: a mathematical
 /// guard against rounding, not a tunable.
 const FRAME_NUDGE: f64 = 1e-6;
@@ -33,6 +50,12 @@ pub struct Footage {
     path: PathBuf,
     source: Source,
     kept: usize,
+    held: Arc<Held>,
+}
+
+/// What a clip holds in memory, and the call count at which it was last asked for a frame.
+struct Held {
+    last_call: AtomicU64,
     state: Mutex<State>,
 }
 
@@ -57,15 +80,22 @@ impl Footage {
         let path = path.into();
         let source = decoder.probe(&path)?;
         let kept = (RING_BYTES / (source.width * source.height * 4).max(1)).clamp(RING_LEAST, RING_MOST);
+        let held = Arc::new(Held {
+            last_call: AtomicU64::new(CALLS.load(Ordering::Relaxed)),
+            state: Mutex::new(State {
+                reading: None,
+                ring: VecDeque::new(),
+            }),
+        });
+        let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+        open.retain(|clip| clip.strong_count() > 0);
+        open.push(Arc::downgrade(&held));
         Ok(Self {
             decoder,
             path,
             source,
             kept,
-            state: Mutex::new(State {
-                reading: None,
-                ring: VecDeque::new(),
-            }),
+            held,
         })
     }
 
@@ -106,7 +136,12 @@ impl Footage {
             return Err(Error::NotFinite { name: "time" });
         }
         let wanted = self.index_at(time);
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = CALLS.fetch_add(1, Ordering::Relaxed) + 1;
+        self.held.last_call.store(now, Ordering::Relaxed);
+        if now.is_multiple_of(IDLE_CHECK) {
+            release_idle(now);
+        }
+        let mut state = self.held.state.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((_, image)) = state.ring.iter().find(|(index, _)| *index == wanted) {
             return Ok(image.clone());
         }
@@ -157,5 +192,20 @@ impl Footage {
         )]
         let index = (time * self.source.rate + FRAME_NUDGE).floor().max(0.0) as usize;
         index.min(self.source.frames - 1)
+    }
+}
+
+/// Drops the ring and the decoder of every clip not asked for in the last [`IDLE_CALLS`] calls, `now` being the count. A clip that is
+/// being read at this moment is not idle, so it is skipped rather than waited for.
+fn release_idle(now: u64) {
+    let open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+    for held in open.iter().filter_map(Weak::upgrade) {
+        if now.saturating_sub(held.last_call.load(Ordering::Relaxed)) > IDLE_CALLS
+            && let Ok(mut state) = held.state.try_lock()
+        {
+            state.reading = None;
+            state.ring.clear();
+            state.ring.shrink_to_fit();
+        }
     }
 }
