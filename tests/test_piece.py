@@ -620,6 +620,50 @@ def test_a_positive_rotation_turns_the_picture_clockwise():
     np.testing.assert_allclose(shown[0, 0], [0.0, 0.0, 1.0, 1.0], atol=1e-3)
 
 
+MAGENTA = (1.0, 0.0, 1.0, 1.0)
+
+
+def title_over(source: np.ndarray, **camera: Any) -> btv.Piece:
+    """`source` through a camera of constants, and over it from 0.5 s a clear picture with a magenta corner."""
+    title = np.zeros((4, 8, 4), dtype=np.float32)
+    title[:2, :2] = MAGENTA
+    piece = camera_piece(source, **camera)
+    piece.overlay("title", Still(title), start=0.5)
+    return piece
+
+
+def test_an_overlay_stays_put_while_the_camera_moves_the_picture_under_it():
+    source = stripes(RED, GREEN, BLUE, WHITE)
+    shaken = title_over(source, dx=0.25).frame(0.75)  # the picture 2 of the 8 pixels right
+    np.testing.assert_allclose(shaken[:2, :2], np.tile(MAGENTA, (2, 2, 1)), atol=1e-4)  # the corner, where it was drawn
+    np.testing.assert_allclose(shaken[2:, 0], np.zeros((2, 4)), atol=1e-4)  # the moved-off ground is clear under it
+    np.testing.assert_allclose(shaken[:, 3], np.tile([*RED, 1.0], (4, 1)), atol=1e-4)  # source column 1, moved
+    still = title_over(source).frame(0.75)
+    np.testing.assert_allclose(still[:2, :2], shaken[:2, :2], atol=1e-4)
+    np.testing.assert_allclose(still[2:], source[2:], atol=1e-4)
+
+
+def test_an_overlay_shows_only_between_its_start_and_end_and_leaves_the_length_alone():
+    piece = title_over(stripes(RED, GREEN, BLUE, WHITE))
+    np.testing.assert_allclose(piece.frame(0.25)[0, 0], [*RED, 1.0], atol=1e-4)  # before it starts
+    np.testing.assert_allclose(piece.frame(0.5)[0, 0], MAGENTA, atol=1e-4)
+    assert piece.duration == 1.0, "an overlay with no end runs to the piece's end and does not set it"
+    assert piece["title"].name == "title"
+    longer = camera_piece(stripes(RED, GREEN, BLUE, WHITE))
+    longer.overlay("late", Still(np.zeros((4, 8, 4), np.float32)), start=0.0, end=9.0)
+    assert longer.duration == 1.0
+
+
+def test_an_overlay_cannot_be_a_transition_end_nor_made_without_scene(monkeypatch: pytest.MonkeyPatch):
+    piece = title_over(stripes(RED, GREEN, BLUE, WHITE))
+    piece.clip("b", Still(stripes(BLUE, BLUE, BLUE, BLUE)), start=1.0, end=2.0)
+    with pytest.raises(InvalidError, match=r"title.*overlay"):
+        piece.transition("a", "title", 1.0, 0.5)
+    monkeypatch.setitem(sys.modules, "bullterrier_scene", None)
+    with pytest.raises(PortError, match="bullterrier_scene"):
+        btv.Piece(btv.Profile(8, 4, 4.0)).overlay("t", Still(np.zeros((4, 8, 4))))
+
+
 def transition_piece(kind: Any, a: np.ndarray, b: np.ndarray) -> btv.Piece:
     """`a` until two seconds, `b` from one: a one second transition centred on 1.5 covers the overlap."""
     pytest.importorskip("bullterrier_scene")

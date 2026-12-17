@@ -385,6 +385,15 @@ impl Piece {
             .map_err(|e| raised(py, &e))
     }
 
+    /// Adds an overlay: a clip drawn over the finished frame, at rest under a moving camera.
+    #[pyo3(signature = (name, picture, start=0.0, end=None))]
+    fn overlay(&self, py: Python<'_>, name: &str, picture: Py<PyAny>, start: f64, end: Option<f64>) -> PyResult<()> {
+        let picture = Arc::new(PyPicture::new(picture));
+        self.locked(py)
+            .overlay(name, picture, start, end)
+            .map_err(|e| raised(py, &e))
+    }
+
     /// Fails with the clip names when there is no clip `name`.
     fn check_clip(&self, py: Python<'_>, name: &str) -> PyResult<()> {
         self.locked(py).clip_named(name).map(|_| ()).map_err(|e| raised(py, &e))

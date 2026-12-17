@@ -397,3 +397,141 @@ fn a_camera_moves_both_clips_of_a_transition_by_the_same_view() {
     assert_eq!((stats.drawn, stats.composed, tape.calls().len()), (4, 4, 4));
     assert!(tape.calls().iter().all(|c| c.iter().all(|l| l.view.zoom == 2.0)));
 }
+
+/// `one_clip` (level 0.5, three seconds, four frames a second) with an overlay `title` at level 0.9 from `start` to `end`.
+fn titled(start: Seconds, end: Option<Seconds>) -> (Piece, Arc<Tape>) {
+    let (mut piece, tape) = one_clip();
+    piece
+        .overlay("title", Arc::new(Flat), start, end)
+        .unwrap_or_else(|e| unreachable!("{e}"));
+    constant(&mut piece, "title", 0.9);
+    (piece, tape)
+}
+
+#[test]
+fn an_overlay_sits_over_the_camera_at_rest_while_the_picture_moves() {
+    let (mut piece, tape) = titled(0.0, None);
+    piece
+        .camera(Some(signal(|t| t / 10.0)), None, Some(signal(|_| 2.0)), None)
+        .unwrap_or_else(|e| unreachable!("{e}"));
+    let (stats, _) = render(&piece);
+    let calls = tape.calls();
+    assert_eq!((stats.frames, stats.drawn, stats.composed), (12, 12, 12));
+    assert_eq!(calls.len(), 24, "the camera's call, then the overlay's, for each frame");
+    let moved = View {
+        dx: 0.1,
+        dy: 0.0,
+        zoom: 2.0,
+        rotate: 0.0,
+    };
+    assert_eq!(calls[8].len(), 1, "frame 4 (1 s): the camera moves the picture alone");
+    assert_eq!((calls[8][0].level, calls[8][0].view), (0.5, moved));
+    let over = &calls[9];
+    assert_eq!(
+        over.iter().map(|l| (l.level, l.view)).collect::<Vec<_>>(),
+        [(0.5, View::IDENTITY), (0.9, View::IDENTITY)],
+        "then the moved picture and the overlay, both at rest: the title does not shake"
+    );
+    assert_eq!((over[1].opacity, over[1].blend), (1.0, Blend::Normal));
+}
+
+#[test]
+fn an_overlay_without_a_camera_is_one_call_over_the_picture_and_a_still_one_draws_once() {
+    let (piece, tape) = titled(0.0, None);
+    let (stats, _) = render(&piece);
+    assert_eq!(
+        (stats.frames, stats.drawn, stats.composed, tape.calls().len()),
+        (12, 1, 1, 1)
+    );
+    assert_eq!(tape.calls()[0].len(), 2);
+}
+
+#[test]
+fn an_overlay_shows_from_its_start_to_its_end_and_does_not_lengthen_the_piece() {
+    // 4 frames a second: 0.5 to 1.0 s is frames 2 and 3
+    let (piece, tape) = titled(0.5, Some(1.0));
+    let (stats, _) = render(&piece);
+    assert_eq!(
+        (stats.frames, stats.drawn, stats.composed),
+        (12, 3, 1),
+        "bare, over, bare"
+    );
+    assert_eq!(tape.calls().len(), 1);
+
+    let (long, _) = titled(0.0, Some(99.0));
+    assert_eq!(long.duration(), Ok(3.0), "the clips' end, not the overlay's");
+    let (mut open, _) = one_clip();
+    open.overlay("t", Arc::new(Flat), 2.0, None)
+        .unwrap_or_else(|e| unreachable!("{e}"));
+    assert_eq!(
+        open.duration(),
+        Ok(3.0),
+        "an overlay without an end needs none for the piece to have a length"
+    );
+}
+
+#[test]
+fn overlays_stack_in_the_order_made_and_may_overlap_clips_and_each_other() {
+    let (mut piece, tape) = titled(0.0, Some(1.0));
+    piece
+        .overlay("note", Arc::new(Flat), 0.5, Some(1.5))
+        .unwrap_or_else(|e| unreachable!("{e}"));
+    constant(&mut piece, "note", 0.7);
+    render(&piece);
+    let calls = tape.calls();
+    let levels: Vec<Vec<f32>> = calls.iter().map(|c| c.iter().map(|l| l.level).collect()).collect();
+    assert!(levels.contains(&vec![0.5, 0.9]), "the title alone");
+    assert!(
+        levels.contains(&vec![0.5, 0.9, 0.7]),
+        "both, the note above the title: {levels:?}"
+    );
+    assert!(levels.contains(&vec![0.5, 0.7]), "the note alone");
+}
+
+#[test]
+fn an_overlay_over_a_gap_is_drawn_over_the_ground() {
+    let mut piece = square();
+    let tape = Arc::new(Tape::default());
+    piece.compose(tape.clone());
+    piece
+        .clip("a", Arc::new(Flat), 0.0, Some(1.0))
+        .and_then(|()| piece.clip("b", Arc::new(Flat), 2.0, Some(3.0)))
+        .and_then(|()| piece.overlay("title", Arc::new(Flat), 0.0, None))
+        .unwrap_or_else(|e| unreachable!("{e}"));
+    for name in ["a", "b", "title"] {
+        constant(&mut piece, name, 0.5);
+    }
+    let (stats, reds) = render(&piece);
+    assert_eq!(stats.frames, 12);
+    assert_eq!(reds[6], 0.0, "1.5 s: no clip, so the ground is black under the title");
+    assert_eq!(tape.calls().len(), 3, "a, the gap and b each composed once");
+}
+
+#[test]
+fn an_overlay_refuses_what_cannot_work() {
+    let mut bare = square();
+    bare.clip("a", Arc::new(Flat), 0.0, Some(1.0))
+        .unwrap_or_else(|e| unreachable!("{e}"));
+    let Err(Error::Invalid { message }) = bare.overlay("t", Arc::new(Flat), 0.0, None) else {
+        unreachable!("accepted without a compose port")
+    };
+    assert!(message.contains("compose"), "{message}");
+
+    let (mut piece, _) = titled(0.0, None);
+    let Err(Error::Invalid { message }) = piece.overlay("a", Arc::new(Flat), 0.0, None) else {
+        unreachable!("a name taken")
+    };
+    assert!(message.contains("`a`"), "{message}");
+    let Err(Error::Invalid { message }) = piece.transition("a", "title", 1.0, 0.5, TransitionKind::Cut) else {
+        unreachable!("a transition to an overlay")
+    };
+    assert!(message.contains("overlay") && message.contains("`title`"), "{message}");
+    assert!(matches!(
+        piece.set_looped(true).and_then(|()| render_error(&piece)),
+        Err(Error::Invalid { .. })
+    ));
+}
+
+fn render_error(piece: &Piece) -> Result<(), Error> {
+    piece.render(&Reds::default(), Path::new("out.mp4"), 1).map(|_| ())
+}

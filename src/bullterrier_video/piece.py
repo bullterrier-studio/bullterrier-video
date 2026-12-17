@@ -167,6 +167,21 @@ class Piece:
         self._native.clip(name, source, start, end)
         return Clip(self._native, name)
 
+    def overlay(self, name: str, source: Any, start: float = 0.0, end: float | None = None) -> Clip:
+        """Puts a picture over the finished frame as `name`, from `start` to `end` seconds (`None`: the piece's end).
+
+        An overlay is a clip on a track of its own, for a title or a note that must stay put: it is drawn after the
+        camera and the transitions, at rest, by its alpha, so a shake or a zoom moves the picture and not the type.
+        `source` is as in `clip` (a scene whose ground is clear shows what is under it). Overlays may overlap the
+        clips and each other (a later one is above); they take no part in the timeline, so they do not lengthen the
+        piece, and a transition cannot name one. Its addresses are set and mapped as a clip's, by the name, and
+        `piece[name]` finds it. Costs one more compose a frame while it shows. Needs `bullterrier_scene`: a `PortError`
+        says so when it is missing. A looped piece refuses one.
+        """
+        self._with_compose()
+        self._native.overlay(name, source, start, end)
+        return Clip(self._native, name)
+
     def footage(
         self,
         name: str,

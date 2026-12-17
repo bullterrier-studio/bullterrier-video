@@ -32,6 +32,8 @@ const SHEET_BACKGROUND: [f32; 4] = [0.12, 0.12, 0.12, 1.0];
 pub struct Piece {
     profile: Profile,
     clips: Vec<Clip>,
+    /// The indices of the clips that are overlays: drawn over the finished frame, outside the timeline's layout.
+    overlays: Vec<usize>,
     song: Option<Song>,
     compose: Option<Arc<dyn Compose>>,
     camera: Option<Camera>,
@@ -61,10 +63,11 @@ pub struct RenderStats {
 }
 
 /// What one frame is made of: the clips that draw it (none: black) with the values to draw each with, how the second of two
-/// is mixed in, and the camera's view of the result.
+/// is mixed in, the camera's view of the result, and the overlays put over that, bottom first.
 #[derive(PartialEq)]
 struct Step {
     layers: Vec<(usize, Values)>,
+    overlays: Vec<(usize, Values)>,
     mix: Option<Mix>,
     view: View,
 }
@@ -77,9 +80,9 @@ struct Mix {
 }
 
 impl Step {
-    /// Whether the frame needs the compose port: two layers, or a view that moves the picture.
+    /// Whether the frame needs the compose port: two layers, a view that moves the picture, or an overlay.
     fn composes(&self) -> bool {
-        !self.layers.is_empty() && (self.layers.len() > 1 || self.view != View::IDENTITY)
+        !self.overlays.is_empty() || (!self.layers.is_empty() && (self.layers.len() > 1 || self.view != View::IDENTITY))
     }
 }
 
@@ -90,6 +93,7 @@ impl Piece {
         Self {
             profile,
             clips: Vec::new(),
+            overlays: Vec::new(),
             song: None,
             compose: None,
             camera: None,
@@ -158,6 +162,25 @@ impl Piece {
             .iter_mut()
             .find(|c| c.name() == name)
             .ok_or_else(|| invalid(format!("the piece has no clip `{name}`; it has {known}")))
+    }
+
+    /// Adds an overlay `name` of `picture`, from `start` to `end` (`None`: the piece's end): a clip on a track of its own, drawn over
+    /// the finished frame (after the camera and the transitions) at rest, by its alpha. It may overlap clips and other overlays (a
+    /// later one is above); it has no part in the timeline's layout or length. Its values are set and mapped as a clip's.
+    ///
+    /// # Errors
+    /// [`Error::Invalid`] when the piece has no compose port, or as [`Piece::clip`].
+    pub fn overlay(
+        &mut self,
+        name: &str,
+        picture: Arc<dyn Picture>,
+        start: Seconds,
+        end: Option<Seconds>,
+    ) -> Result<(), Error> {
+        self.needs_compose("an overlay")?;
+        self.clip(name, picture, start, end)?;
+        self.overlays.push(self.clips.len() - 1);
+        Ok(())
     }
 
     /// Puts the soundtrack under the piece: `sound` cut to `span` (found with `music`), faded, and set to the profile's loudness.
@@ -230,6 +253,12 @@ impl Piece {
                 .ok_or_else(|| self.no_clip(name))
         };
         let (a, b) = (index(a)?, index(b)?);
+        if let Some(overlay) = [a, b].into_iter().find(|i| self.overlays.contains(i)) {
+            return Err(invalid(format!(
+                "`{}` is an overlay: a transition goes from one clip of the timeline to another",
+                self.clips[overlay].name()
+            )));
+        }
         if a == b {
             return Err(invalid(
                 "a transition goes from one clip to another, not to itself".into(),
@@ -280,7 +309,7 @@ impl Piece {
         if let Some(song) = &self.song {
             return Ok(song.duration());
         }
-        let ends: Option<Vec<Seconds>> = self.clips.iter().map(Clip::end).collect();
+        let ends: Option<Vec<Seconds>> = self.timeline().map(|(_, clip)| clip.end()).collect();
         let Some(ends) = ends.filter(|ends| !ends.is_empty()) else {
             return Err(invalid(
                 "a piece without a song needs every clip to have an end, so that it has a length".into(),
@@ -442,7 +471,7 @@ impl Piece {
         };
         if self.clips.len() > 1 {
             return Err(refuse(
-                "more than one clip or any transition (a transition joins two clips), which would show at the seam",
+                "more than one clip, an overlay or any transition (a transition joins two clips), which would show at the seam",
             ));
         }
         if self.song.as_ref().is_some_and(Song::faded) {
@@ -484,11 +513,19 @@ impl Piece {
         Ok(())
     }
 
+    /// The clips of the timeline with their indices: every clip but the overlays.
+    fn timeline(&self) -> impl Iterator<Item = (usize, &Clip)> {
+        self.clips
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| !self.overlays.contains(index))
+    }
+
     /// Which clip draws each moment: clips by start, an end that is not given reaching the next clip or the piece's end. An
     /// overlap is allowed only where a transition between the two covers it; one within [`SEAM_TOLERANCE`] is rounding, not an overlap.
     fn layout(&self) -> Result<Vec<(usize, Seconds, Seconds)>, Error> {
         let duration = self.duration()?;
-        let mut order: Vec<usize> = (0..self.clips.len()).collect();
+        let mut order: Vec<usize> = self.timeline().map(|(index, _)| index).collect();
         order.sort_by(|&a, &b| self.clips[a].start().total_cmp(&self.clips[b].start()));
         let mut laid = Vec::with_capacity(order.len());
         for (place, &index) in order.iter().enumerate() {
@@ -568,6 +605,7 @@ impl Piece {
             .into_iter()
             .map(|view| Step {
                 layers: Vec::new(),
+                overlays: Vec::new(),
                 mix: None,
                 view,
             })
@@ -600,6 +638,18 @@ impl Piece {
                 }
             }
         }
+        let duration = self.duration()?;
+        for &index in &self.overlays {
+            let clip = &self.clips[index];
+            let end = clip.end().unwrap_or(duration);
+            let mine: Vec<usize> = (0..times.len())
+                .filter(|&i| clip.start() <= times[i] && times[i] < end)
+                .collect();
+            let at: Vec<Seconds> = mine.iter().map(|&i| times[i]).collect();
+            for (&i, values) in mine.iter().zip(clip.values(&at)?) {
+                steps[i].overlays.push((index, values));
+            }
+        }
         Ok(steps)
     }
 
@@ -624,28 +674,65 @@ impl Piece {
     /// One frame: the clips' pictures with their values put together, or where no clip is, black (clear, in a profile that keeps alpha).
     fn draw(&self, step: &Step) -> Result<Frame, Error> {
         let (width, height) = (self.profile.width() as usize, self.profile.height() as usize);
-        if step.layers.is_empty() {
+        let base = if step.layers.is_empty() {
             let ground = [0.0, 0.0, 0.0, if self.profile.alpha() { 0.0 } else { 1.0 }];
-            return Frame::new(width, height, ground.repeat(width * height));
+            Frame::new(width, height, ground.repeat(width * height))?
+        } else {
+            let mut frames = Vec::with_capacity(step.layers.len());
+            for (index, values) in &step.layers {
+                let frame = self.clips[*index].picture().render(values, self.profile.long_side())?;
+                frames.push(self.in_profile_shape(*index, frame)?);
+            }
+            self.put_together(step, frames)?
+        };
+        self.with_overlays(step, base, self.profile.long_side())
+    }
+
+    /// `base` with the step's overlays over it, each at rest, in one call of the compose port; `base` as it is when there are none.
+    fn with_overlays(&self, step: &Step, base: Frame, long_side: u32) -> Result<Frame, Error> {
+        if step.overlays.is_empty() {
+            return Ok(base);
         }
-        let mut frames = Vec::with_capacity(step.layers.len());
-        for (index, values) in &step.layers {
-            let frame = self.clips[*index].picture().render(values, self.profile.long_side())?;
-            frames.push(self.in_profile_shape(*index, frame)?);
+        let mut drawn = Vec::with_capacity(step.overlays.len());
+        for (index, values) in &step.overlays {
+            let frame = self.clips[*index].picture().render(values, long_side)?;
+            if (frame.width(), frame.height()) != (base.width(), base.height()) {
+                return Err(Error::Port {
+                    port: "picture",
+                    message: format!(
+                        "overlay `{}` drew {} by {} but the frame is {} by {}: make the picture the shape of the profile",
+                        self.clips[*index].name(),
+                        frame.width(),
+                        frame.height(),
+                        base.width(),
+                        base.height()
+                    ),
+                });
+            }
+            drawn.push(frame);
         }
-        self.put_together(step, frames)
+        let layers: Vec<Layer<'_>> = std::iter::once(&base)
+            .chain(&drawn)
+            .map(|frame| Layer::new(frame, View::IDENTITY))
+            .collect();
+        self.compose_layers(&layers)
+    }
+
+    /// The layers put together by the compose port.
+    fn compose_layers(&self, layers: &[Layer<'_>]) -> Result<Frame, Error> {
+        match &self.compose {
+            Some(compose) => compose.compose(layers),
+            None => Err(invalid(
+                "a camera, a transition or an overlay needs a compose port: give the piece one with `compose`".into(),
+            )),
+        }
     }
 
     /// The frames of a step's layers as one: the only one as it is when the view is at rest, else through the compose port.
     fn put_together(&self, step: &Step, mut frames: Vec<Frame>) -> Result<Frame, Error> {
         let view = step.view;
         let at_rest = |frame| Layer::new(frame, view);
-        let compose = |layers: &[Layer<'_>]| match &self.compose {
-            Some(compose) => compose.compose(layers),
-            None => Err(invalid(
-                "a camera or a transition needs a compose port: give the piece one with `compose`".into(),
-            )),
-        };
+        let compose = |layers: &[Layer<'_>]| self.compose_layers(layers);
         let Some(Mix { kind, progress }) = step.mix else {
             return match frames.pop() {
                 Some(only) if step.view == View::IDENTITY => Ok(only),
@@ -739,48 +826,43 @@ impl Piece {
         }
         let layout = self.layout()?;
         let steps = self.steps(&layout, at)?;
+        // a cell where nothing draws: black, in the profile's shape at this size
+        let long = f64::from(self.profile.long_side());
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a cell side is a small positive number of pixels"
+        )]
+        let scale = |side: u32| ((f64::from(side) * f64::from(width) / long).round() as usize).max(1);
+        let empty_cell = (scale(self.profile.width()), scale(self.profile.height()));
+        let black = |(w, h): (usize, usize)| Frame::new(w, h, [0.0, 0.0, 0.0, 1.0].repeat(w * h));
         let drawn = steps
             .iter()
             .map(|step| {
-                if step.layers.is_empty() {
+                if step.layers.is_empty() && step.overlays.is_empty() {
                     return Ok(None);
                 }
-                let frames = step
-                    .layers
-                    .iter()
-                    .map(|(index, values)| self.clips[*index].picture().render(values, width))
-                    .collect::<Result<Vec<Frame>, Error>>()?;
-                self.put_together(step, frames).map(Some)
+                let base = if step.layers.is_empty() {
+                    black(empty_cell)?
+                } else {
+                    let frames = step
+                        .layers
+                        .iter()
+                        .map(|(index, values)| self.clips[*index].picture().render(values, width))
+                        .collect::<Result<Vec<Frame>, Error>>()?;
+                    self.put_together(step, frames)?
+                };
+                self.with_overlays(step, base, width).map(Some)
             })
             .collect::<Result<Vec<Option<Frame>>, Error>>()?;
-        let (cell_width, cell_height) = drawn.iter().flatten().next().map_or_else(
-            || {
-                // nothing draws at any moment: black cells in the profile's shape at this size
-                let long = f64::from(self.profile.long_side());
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    clippy::cast_sign_loss,
-                    reason = "a cell side is a small positive number of pixels"
-                )]
-                let scale = |side: u32| ((f64::from(side) * f64::from(width) / long).round() as usize).max(1);
-                (scale(self.profile.width()), scale(self.profile.height()))
-            },
-            |frame| (frame.width(), frame.height()),
-        );
+        let (cell_width, cell_height) = drawn
+            .iter()
+            .flatten()
+            .next()
+            .map_or(empty_cell, |frame| (frame.width(), frame.height()));
         let cells = drawn
             .into_iter()
-            .map(|cell| {
-                cell.map_or_else(
-                    || {
-                        Frame::new(
-                            cell_width,
-                            cell_height,
-                            [0.0, 0.0, 0.0, 1.0].repeat(cell_width * cell_height),
-                        )
-                    },
-                    Ok,
-                )
-            })
+            .map(|cell| cell.map_or_else(|| black((cell_width, cell_height)), Ok))
             .collect::<Result<Vec<Frame>, Error>>()?;
         let sheet = tile(&cells, columns.unwrap_or(cells.len()))?;
         let job = Job {

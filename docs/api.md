@@ -42,6 +42,7 @@ piece.render("mill.mp4")
 | `Piece(profile, *, loop=False)` | an empty piece; `duration` is the soundtrack's span (or the clips' end). `loop=True` makes the clock a circle: `render` is refused (`InvalidError`), before any frame is drawn, for a clip that does not cover 0 s to `duration` (a black stretch would show at the seam), more than one clip (so no transition), a song fade above zero, or a mapping or camera signal whose value at 0 s differs from its value at `duration` by more than 1e-6 of the address's unit; the error names the clip, the address and both values. A cyclic address closes at its wrap (360 is 0). A looped piece's duration is cut down to a whole number of frames, song included. Use a span of whole bars (`bars(n)`) so the sound closes too. `copy` and `draft` keep `loop` |
 | `Piece[name] -> Clip` | the clip of that name, to `set`, `map` or `swap` it |
 | `Piece.clip(name, source, start=0.0, end=None) -> Clip` | puts a picture on the timeline (a cut from one clip to the next; overlap is refused); `source` is a scene or anything with the Picture port's methods. |
+| `Piece.overlay(name, source, start=0.0, end=None) -> Clip` | a picture over the finished frame, from `start` to `end` (`None`: the piece's end): a clip on a track of its own, drawn after the camera and the transitions, at rest, by its alpha. A zoom or a shake moves the picture under it and never the type; a scene with a clear ground shows what is under it. May overlap clips and other overlays (a later one is above); it takes no part in the timeline (no length, no `transition`); `piece[name]` and `Clip.map`/`set` work on it. One more compose a frame while it shows. Refused: a name taken, a looped piece. Needs `bullterrier_scene`. See "Titles and notes over footage" |
 | `Piece.footage(name, path, scene, *, into, trim=(0.0, None), speed=1.0, start=0.0, end=None) -> Clip` | a clip file on the timeline: its frames fill the picture hole `into` (a layer made with `Layer.picture(None).named(into)`) of `scene`, so the scene's looks, layers and mappings work over footage as over any picture. `trim` is seconds of the file (end `None`: its end), `speed` times the file's rate, `start` seconds of the piece; the clip lasts `(trim end - first) / speed`, or until `end` (piece seconds, as in `Piece.clip`; it sets the trim's end, so give one of the two). See "Cuts on the beat". A frame is the one the file shows at that second (a file of another frame rate needs no conversion; a moment past a transition's edge holds the first or last frame); a phone's rotation is applied; the file's sound is ignored (the soundtrack is `song`); footage is opaque where it plays (a profile with `alpha` keeps what the scene leaves clear). The clip's addresses are the scene's plus `footage.time`, which video maps. Refused: a hole the scene lacks (naming the holes), `speed` not above zero, a `trim` outside the file or with nothing in it, an `end` at or before `start`, more than a piece frame past the file (up to one is allowed: a beat snapped to a frame can land just beyond it, and the file's last frame is held) or given with a trim end, a file ffprobe cannot read (`PortError`). See "Footage" |
 | `Piece.snap(t) -> float` | the frame time nearest `t` seconds, `round(t * fps) / fps` (ties go later): the second a frame is drawn at. A cut at a beat is snapped, so the clip before ends on a frame and the one after starts on one. See "Cuts on the beat" |
 | `Piece.song(sound, span, *, fade_in=0.0, fade_out=0.0) -> Music` | cuts the sound to `span`, fades it, puts it under the piece, returns what it knows in the piece's own time; once: a second call is an `InvalidError` (a timing variant builds the piece again) |
@@ -171,28 +172,39 @@ piece.transition("c1", "c2", cuts[2], 0.25, btv.Dissolve())  # centred on the be
 
 ### Titles and notes over footage
 
-Type is scene's, not video's: a `Layer.text` (or a `Layer.drawing`) added above the footage hole, so a title is a layer of the same scene and every clip draws it
-with its picture. No video call is involved; the keyframes come from control and the times from the song:
+Type is scene's, not video's: a `Layer.text` (or a `Layer.drawing`) in a scene. Put it in a scene of its own, an **overlay** (`Piece.overlay`), so the camera does not shake it; the
+keyframes come from control and the times from the song:
 
 ```python
-scene = base.add(Layer.picture(None).fit(...).named("screen"), Layer.text("PUL\nSAR", font="bricolage_grotesque", size=400,
-                 axes={"wght": 800, "wdth": 75}, align="center").place(anchor=(0.5, 0.5), dx=360, dy=620).named("title"))
-on = btc.lib.keyframes(points=[btc.Keyframe(t=0, value=0, ease="hold"), btc.Keyframe(t=t_in, value=1, ease="hold"),
-                               btc.Keyframe(t=t_out, value=0)])  # off, in on a downbeat, off a bar before the drop
-for clip in clips:  # every clip: a layer no clip maps is drawn as the scene made it
-    clip.map("title.opacity", on)
-    clip.map("title.color", btv.Ramp("#ecd9b0", "#ff7a2f", flip))
-clips[3].set({"title.text": "DROP"})  # a word a clip: the text is a `set` address
+title = base.add(
+    Layer.text("PUL\nSAR", font="bricolage_grotesque", size=400, axes={"wght": 800, "wdth": 75}, align="center")
+    .place(anchor=(0.5, 0.5), dx=360, dy=620)
+    .named("title")
+)  # `base` holds no picture of the footage, so the ground of `title` is clear
+on = btc.lib.keyframes(
+    points=[
+        btc.Keyframe(t=0, value=0, ease="hold"),
+        btc.Keyframe(t=t_in, value=1, ease="hold"),
+        btc.Keyframe(t=t_out, value=0),
+    ]
+)  # off, in on a downbeat, off a bar before the drop
+over = piece.overlay("title", title)  # until the piece's end; above the camera and every transition
+over.map("title.opacity", on)
+over.map("title.color", btv.Ramp("#ecd9b0", "#ff7a2f", flip))
 ```
+
+A title that is a layer of the footage's scene instead (`base.add(Layer.picture(None)..., Layer.text(...))`) is drawn with every clip: map or `set` it on each clip (`clip.set({"title.text": "DROP"})`
+a word a clip), and it moves with the camera.
 
 - **Addresses.** `<layer>.opacity`, `.dx`, `.dy`, `.scale`, `.rotate` and `.color` (a `Ramp`) are mapped; `<layer>.text` is `set` (a different word per clip, not animated). A
   mapped `dx`/`dy` replaces the layer's `place` value, so a title that slides is keyframes in canvas pixels. A step is the `hold` ease (the value changes at the next point).
 - **A note that follows the footage** is a small text layer and a rule (`Layer.drawing` of a `btvec.Path.rect`) whose `dx`/`dy` are keyframes read off the footage:
   sheet the clip at a few moments with a pixel grid over it and key the place the note points at. Nothing tracks a feature.
-- **The camera moves the type with the picture.** `Piece.camera` acts on the finished frame, so a zoom or a jolt on a hit shakes the title too (it reads as printed on the
-  picture); there is no layer above the camera.
-- **A cut or a transition leaves the title in place.** It is part of each clip's picture and both clips map the same signals (they are total, so the window draws them in step):
-  a hard cut and a dissolve show one title, not two, and a `Sweep`'s bar and edge pass over it as over the footage.
+- **The camera moves the type with the picture, unless the type is an overlay.** `Piece.camera` acts on the finished frame, so a title that is a layer of the clip's scene shakes with
+  a hit (it reads as printed on the picture). To keep it still, make it a scene of its own and `piece.overlay("title", title_scene, start=a, end=b)`: it is drawn above the camera and the
+  transitions, so a `Sweep` passes under it too, and it is mapped as a clip (`piece["title"].map("title.opacity", on)`). The clip scenes then hold the footage alone.
+- **A cut or a transition leaves the title in place.** An overlay is outside the timeline, so a cut, a dissolve and a `Sweep` all pass under it. A title in the clips' scene is part of
+  each clip's picture and both clips map the same signals (they are total, so the window draws them in step): one title, not two, and a `Sweep`'s bar passes over it as over the footage.
 - **Cost.** Two title layers (one a second ink moving on every hit) added 2 to 9 percent of CPU time a frame at 360 by 640 over 1080p footage (median of 60 consecutive frames,
   per-frame `process_time` over all threads, because wall time moved 2x with the machine's load of 20 to 30), so it is not a reason to give up an animated transform.
 
