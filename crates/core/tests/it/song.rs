@@ -58,6 +58,32 @@ fn every_time_is_in_piece_seconds_and_only_those_inside_the_span() {
 }
 
 #[test]
+fn a_bar_the_span_starts_a_hair_after_still_begins_the_piece() {
+    // a start typed by hand (4.002) is a few milliseconds after the grid's downbeat (4.0): that bar is the first
+    let (song, _) = song_over(&Span::Between { start: 4.002, end: 8.0 });
+    let downbeats = song.downbeats().unwrap_or_else(|e| unreachable!("{e}"));
+    assert_eq!(
+        downbeats.len(),
+        2,
+        "the bar at 4.0 and the one at 6.0 (8.0 is the span's end)"
+    );
+    assert_eq!(downbeats[0], 0.0, "reported at the piece's start, not before it");
+    assert!((downbeats[1] - 1.998).abs() < 1e-9, "6.0 is 1.998 s into the piece");
+    let beats = song.beats().unwrap_or_else(|e| unreachable!("{e}"));
+    assert_eq!(beats[0], 0.0, "the beat on the downbeat is the first beat");
+    assert_eq!(beats.len(), 8);
+}
+
+#[test]
+fn a_bar_the_span_starts_well_inside_is_not_reported() {
+    // 4.2 s is 0.2 s into the bar that began at 4.0: the first downbeat is the next, 1.8 s on
+    let (song, _) = song_over(&Span::Between { start: 4.2, end: 8.0 });
+    let downbeats = song.downbeats().unwrap_or_else(|e| unreachable!("{e}"));
+    assert_eq!(downbeats.len(), 1);
+    assert!((downbeats[0] - 1.8).abs() < 1e-9);
+}
+
+#[test]
 fn the_drop_is_found_inside_the_span_or_refused() {
     let (song, _) = song_over(&Span::AroundDrop {
         before: 4.0,

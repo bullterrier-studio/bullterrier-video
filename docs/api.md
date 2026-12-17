@@ -64,7 +64,7 @@ piece.render("mill.mp4")
 signal with `btc.from_values(lv.values, lv.rate, start=lv.start)`. `band(..., over=(a, b))` scales the levels to the song's range
 inside that span, as the mill needs for the bass after the drop. A measure the song cannot give raises `InvalidError` naming it:
 `drop` when there is no drop, `downbeats` when the meter is unknown, the hits when no drum part can be found. Never an empty list
-that looks like silence.
+that looks like silence. A beat or downbeat up to 0.05 s before the span's start counts as the span's first, at 0.0 (a start typed as `68.74` for a bar at 68.7379 begins on that bar); a hit does not.
 
 A hit is `Hit`, a plain dict `{"t": seconds, "strength": 0..1}` as audio reports it, so a list goes straight into control's `events=` and a loud
 kick flares an envelope more than a soft one:

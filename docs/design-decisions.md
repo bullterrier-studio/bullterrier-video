@@ -171,3 +171,9 @@ win (ffmpeg's `scale`, keyed by the size `render(size)` is asked for); not done 
 mappings with those keys: the list drives an envelope as it is, and video still imports no sibling type. *Not merged:* the detector can report one kick twice, about 30 ms apart; video
 passes them as given, because a merge needs a gap (a tunable video has no reason to own: a flam of two real hits is the same shape) and control's `thin(gap=...)` already merges by a gap the
 caller chooses. The cost of the double is a slightly higher envelope for 30 ms; the caller who minds thins.
+
+## A span's first bar (2026-12-17, BTVID-0015)
+
+*Decided:* a beat or downbeat of the grid up to 0.05 s before a span's start is the span's first, reported at 0.0 (`GRID_SLACK` in `song.rs`). A start is typed to a hundredth of a second
+(`68.74` for a bar at 68.7379), so the strict test dropped the bar the span begins on and `Music.bars` started a bar late. *Not* hits: a kick before the cut is not in the cut sound. *Why a number:*
+no exact answer exists (the span's start and the grid are measured separately); 0.05 s covers a start typed to a tenth and is a fraction of the shortest beat.

@@ -19,6 +19,11 @@ pub struct Levels {
     pub start: Seconds,
 }
 
+/// How far before a span's start a beat of the grid may lie and still be the span's first: a start typed to a hundredth of a
+/// second sits a few milliseconds after the bar it means, and a bar the span starts inside is not one it begins on. The beat is
+/// reported at zero, the piece's start.
+const GRID_SLACK: Seconds = 0.05;
+
 /// A song cut to a span. Every time it gives is in **piece seconds**: the span's start is zero.
 #[derive(Clone)]
 pub struct Song {
@@ -95,20 +100,20 @@ impl Song {
         self.soundtrack.as_ref()
     }
 
-    /// The beats inside the span.
+    /// The beats inside the span; one up to 0.05 s before its start counts, at zero.
     ///
     /// # Errors
     /// [`Error::Port`] from the music.
     pub fn beats(&self) -> Result<Vec<Seconds>, Error> {
-        Ok(self.within(self.music.beats()?))
+        Ok(self.within_grid(self.music.beats()?))
     }
 
-    /// The first beat of each bar inside the span.
+    /// The first beat of each bar inside the span; one up to 0.05 s before its start counts, at zero.
     ///
     /// # Errors
     /// [`Error::Port`] when the meter is not known.
     pub fn downbeats(&self) -> Result<Vec<Seconds>, Error> {
-        Ok(self.within(self.music.downbeats()?))
+        Ok(self.within_grid(self.music.downbeats()?))
     }
 
     /// The hits of one kind inside the span, each with the strength the music gave it. A hit the music reports twice
@@ -209,12 +214,12 @@ impl Song {
         })
     }
 
-    /// The times inside `[start, end)`, moved into piece time.
-    fn within(&self, times: Vec<Seconds>) -> Vec<Seconds> {
+    /// The times of the grid inside `[start - GRID_SLACK, end)`, moved into piece time and held at zero.
+    fn within_grid(&self, times: Vec<Seconds>) -> Vec<Seconds> {
         times
             .into_iter()
-            .filter(|t| self.start <= *t && *t < self.end)
-            .map(|t| t - self.start)
+            .filter(|t| self.start - GRID_SLACK <= *t && *t < self.end)
+            .map(|t| (t - self.start).max(0.0))
             .collect()
     }
 }
