@@ -249,6 +249,22 @@ def test_end_is_the_piece_second_where_the_clip_stops(clip24: Path, options: dic
 
 
 @pytest.mark.parametrize(
+    "end",
+    [
+        pytest.param(1.0 + 1e-9, id="a float rounding past the file"),
+        pytest.param(1.0 + 0.5 / FPS, id="half a piece frame past, as a snapped beat can be"),
+        pytest.param(1.0 + 0.9 / FPS, id="nearly a whole piece frame past"),
+    ],
+)
+def test_an_end_a_frame_past_the_file_is_allowed_and_holds_the_last_frame(clip24: Path, end: float):
+    piece = piece_of(clip24, end=end)
+    assert piece.duration == pytest.approx(end)
+    assert shown(piece, 22 / 24) == 22
+    assert shown(piece, 23 / 24) == 23
+    assert shown(piece, end - 1e-3) == 23, "the file has no frame there: its last is held"
+
+
+@pytest.mark.parametrize(
     ("options", "words"),
     [
         pytest.param(
@@ -257,6 +273,7 @@ def test_end_is_the_piece_second_where_the_clip_stops(clip24: Path, options: dic
         pytest.param({"end": 1.0, "start": 1.0}, "end", id="an end at the start has nothing in it"),
         pytest.param({"end": 0.5, "start": 1.0}, "end", id="an end before the start"),
         pytest.param({"end": 1.5}, "end", id="an end past the file"),
+        pytest.param({"end": 1.0 + 2 / FPS}, "end", id="an end two piece frames past the file"),
         pytest.param({"end": 0.75, "speed": 2.0}, "end", id="an end past the file at speed 2"),
     ],
 )

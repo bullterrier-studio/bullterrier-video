@@ -190,13 +190,14 @@ class Piece:
         shows at that second, so a file of another frame rate than the piece's needs no conversion; a phone's rotation
         is applied. The file's own sound is not used (the soundtrack is `song`).
 
-        Refused: a file ffprobe cannot read (`PortError`), a hole the scene lacks, a speed that is not above zero, a
-        trim outside the file or with nothing in it, an `end` at or before `start`, past the file or given with a trim
-        end. In a transition's window a clip goes on past its end (the file's next frames) and the next one reaches
-        back before its start (the frames before its trim; the first frame if there are none). The clip's addresses
-        are the scene's plus `footage.time`, which is taken. Every frame is a new picture, so a scene's cache fills with
-        them: bound it with `Scene.with_cache_budget`. Needs ffmpeg and ffprobe (`BT_VIDEO_FFMPEG` names the first;
-        ffprobe is beside it).
+        Refused: a file ffprobe cannot read (`PortError`), a hole the scene lacks, a speed that is not above
+        zero, a trim outside the file or with nothing in it, an `end` at or before `start`, more than a piece
+        frame past the file (one is allowed, its last frame held) or given with a trim end. In a transition's
+        window a clip goes on past its end (the file's next frames) and the next one reaches back before its
+        start (the frames before its trim; the first frame if there are none). The clip's addresses are the
+        scene's plus `footage.time`, which is taken. Every frame is a new picture, so a scene's cache fills with
+        them: bound it with `Scene.with_cache_budget`. Needs ffmpeg and ffprobe (`BT_VIDEO_FFMPEG` names the
+        first; ffprobe is beside it).
         """
         footage = _core.Footage(os.fspath(path))
         picture = FootageScene(scene, footage, into)
@@ -209,12 +210,15 @@ class Piece:
                 message = f"footage `{name}`: `end` and the trim's end both say where the clip stops: give one"
                 raise InvalidError(message)
             last = first + (end - start) * speed
-            if not start < end or last > footage.duration:
+            # a frame of the piece past the file is allowed: a snapped beat lands up to half a frame beyond it
+            if not start < end or (last - footage.duration) / speed > 1.0 / self.profile.fps:
                 message = (
-                    f"footage `{name}`: end {end} must be after start {start} and within the file, which at trim "
-                    f"{first} and speed {speed} lasts until {start + (footage.duration - first) / speed:.3f} s"
+                    f"footage `{name}`: end {end} must be after start {start} and within the file (a frame of the "
+                    f"piece past it is allowed), which at trim {first} and speed {speed} lasts until "
+                    f"{start + (footage.duration - first) / speed:.3f} s"
                 )
                 raise InvalidError(message)
+            last = min(last, footage.duration)  # the clip still ends at `end`: the file's last frame is held
         if not 0.0 <= first < last <= footage.duration:
             message = (
                 f"footage `{name}`: trim ({first}, {last}) must lie inside the file, 0 to {footage.duration:.3f} s, "
