@@ -169,6 +169,33 @@ piece.transition("c1", "c2", cuts[2], 0.25, btv.Dissolve())  # centred on the be
   before and after: 1 clip 818 / 736 MiB, 3 clips 1213 / 1143, 6 clips 1382 / 1254, 8 clips 1510 / 1156 (a clip kept about 100 MiB of ring, and a stream
   that had stopped being read). The rest is scene's cache (bound it as above). The sound of a clip is not used, only the song's.
 
+### Titles and notes over footage
+
+Type is scene's, not video's: a `Layer.text` (or a `Layer.drawing`) added above the footage hole, so a title is a layer of the same scene and every clip draws it
+with its picture. No video call is involved; the keyframes come from control and the times from the song:
+
+```python
+scene = base.add(Layer.picture(None).fit(...).named("screen"), Layer.text("PUL\nSAR", font="bricolage_grotesque", size=400,
+                 axes={"wght": 800, "wdth": 75}, align="center").place(anchor=(0.5, 0.5), dx=360, dy=620).named("title"))
+on = btc.lib.keyframes(points=[btc.Keyframe(t=0, value=0, ease="hold"), btc.Keyframe(t=t_in, value=1, ease="hold"),
+                               btc.Keyframe(t=t_out, value=0)])  # off, in on a downbeat, off a bar before the drop
+for clip in clips:  # every clip: a layer no clip maps is drawn as the scene made it
+    clip.map("title.opacity", on)
+    clip.map("title.color", btv.Ramp("#ecd9b0", "#ff7a2f", flip))
+clips[3].set({"title.text": "DROP"})  # a word a clip: the text is a `set` address
+```
+
+- **Addresses.** `<layer>.opacity`, `.dx`, `.dy`, `.scale`, `.rotate` and `.color` (a `Ramp`) are mapped; `<layer>.text` is `set` (a different word per clip, not animated). A
+  mapped `dx`/`dy` replaces the layer's `place` value, so a title that slides is keyframes in canvas pixels. A step is the `hold` ease (the value changes at the next point).
+- **A note that follows the footage** is a small text layer and a rule (`Layer.drawing` of a `btvec.Path.rect`) whose `dx`/`dy` are keyframes read off the footage:
+  sheet the clip at a few moments with a pixel grid over it and key the place the note points at. Nothing tracks a feature.
+- **The camera moves the type with the picture.** `Piece.camera` acts on the finished frame, so a zoom or a jolt on a hit shakes the title too (it reads as printed on the
+  picture); there is no layer above the camera.
+- **A cut or a transition leaves the title in place.** It is part of each clip's picture and both clips map the same signals (they are total, so the window draws them in step):
+  a hard cut and a dissolve show one title, not two, and a `Sweep`'s bar and edge pass over it as over the footage.
+- **Cost.** Two title layers (one a second ink moving on every hit) added 2 to 9 percent of CPU time a frame at 360 by 640 over 1080p footage (median of 60 consecutive frames,
+  per-frame `process_time` over all threads, because wall time moved 2x with the machine's load of 20 to 30), so it is not a reason to give up an animated transform.
+
 ## Memory
 
 A render holds a few frames per worker and one row of numbers per frame; a picture with no cache peaks about 100 MB higher at 400 frames than at 40, and flat after. What grows is a
