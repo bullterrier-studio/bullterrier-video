@@ -58,12 +58,21 @@ piece.render("mill.mp4")
 | `Clip.swap(picture)` | another picture in the clip; refused, naming the address, if it lacks one that is set or mapped (nothing changes then) |
 
 **Music** (`Piece.song` returns it; every time is in piece seconds, so a clip's `start` can be `m.drop - 1.0`): `duration`, `tempo`
-(beats a minute), `beats`, `downbeats`, `bars` (each `start`, `end`; the last ends with the song), `phrases(bars=4)` (runs of bars; the last may be shorter; under one is refused), `drop`, `kicks`, `snares`, `hats`, `sections` (each `start`, `end`, `label`), `band(name,
+(beats a minute), `beats`, `downbeats`, `bars` (each `start`, `end`; the last ends with the song), `phrases(bars=4)` (runs of bars; the last may be shorter; under one is refused), `drop`, `kicks`, `snares`, `hats` (each a list of `Hit`, below), `sections` (each `start`, `end`, `label`), `band(name,
 *, over=None) -> Levels`. It is **plain data**, never control's types: `Levels` is `values`, `rate` and `start`, and the caller makes a
 signal with `btc.from_values(lv.values, lv.rate, start=lv.start)`. `band(..., over=(a, b))` scales the levels to the song's range
 inside that span, as the mill needs for the bass after the drop. A measure the song cannot give raises `InvalidError` naming it:
 `drop` when there is no drop, `downbeats` when the meter is unknown, the hits when no drum part can be found. Never an empty list
 that looks like silence.
+
+A hit is `Hit`, a plain dict `{"t": seconds, "strength": 0..1}` as audio reports it, so a list goes straight into control's `events=` and a loud
+kick flares an envelope more than a soft one:
+
+```python
+flare = lib.envelope(events=m.kicks, attack=0.0, decay=0.2)  # peaks at each kick's strength
+```
+
+Video does not merge doubled hits (the detector can report one kick twice, tens of milliseconds apart): `lib.thin(events=m.kicks, gap=0.1)` does, keeping the earlier of two.
 
 **Spans** choose the soundtrack from the song: `around_drop(before, length)`, `bars(n)` (from the first downbeat, so a loop
 closes on the beat; an unknown meter raises), `whole()`, `between(start, end)`, `loudest(band, length)`.

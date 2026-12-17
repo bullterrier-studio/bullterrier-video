@@ -28,7 +28,7 @@ def build(before: float = 4.0) -> btv.Piece:
         return btc.from_values(lv.values, lv.rate, start=lv.start)
 
     key = lambda *pts: lib.keyframes(points=[Keyframe(t=t, value=v, ease=e) for t, v, e in pts])
-    kicks = btc.events(m.kicks)
+    kicks = m.kicks  # dicts of `t` and `strength`: control takes them as events
     landed = key((drop - 0.001, 0, "linear"), (drop, 1, "linear"))
     pulse = lib.slew(0.5 * level("bass") * (1 - landed) + (1 - level("bass", over=(drop, None))) * landed, rise=0.03, fall=0.2)
     kick = lib.envelope(events=kicks, attack=0.0, decay=0.22)

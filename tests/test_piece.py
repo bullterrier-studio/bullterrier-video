@@ -293,7 +293,7 @@ class FakeSound:
 
     def hits(self, hit: str) -> list[Event]:
         assert hit == "KICK"
-        return [Event(t, 1.0) for t in (9.0, 10.5, 12.0, 21.0)]
+        return [Event(t, strength) for t, strength in ((9.0, 0.2), (10.5, 0.9), (12.0, 0.5), (21.0, 1.0))]
 
     def sections(self) -> list[Any]:
         return [
@@ -332,11 +332,20 @@ def test_the_song_is_cut_to_its_span_and_everything_it_knows_is_in_piece_seconds
     music = piece.song(audio, btv.around_drop(before=4.0, length=10.0), fade_out=0.5)
     assert piece.duration == 10.0
     assert music.drop == 4.0, "the strongest drop is at 14, in a span that starts at 10"
-    assert music.kicks == [0.5, 2.0], "kicks at 10.5 and 12; 9 and 21 are outside"
+    assert [k["t"] for k in music.kicks] == [0.5, 2.0], "kicks at 10.5 and 12; 9 and 21 are outside"
     assert music.beats[:3] == [0.0, 0.5, 1.0]
     assert music.tempo == pytest.approx(120.0)
     assert [tuple(s) for s in music.sections] == [(0.0, 10.0, "b")], "section a ends before the span"
     assert music.duration == 10.0
+
+
+def test_a_loud_hit_drives_an_envelope_higher_than_a_soft_one(audio: FakeSound):
+    lib = pytest.importorskip("bullterrier_control.lib")
+    piece, _ = piece_of(end=10.0)
+    music = piece.song(audio, btv.between(10.0, 20.0))
+    assert music.kicks == [{"t": 0.5, "strength": 0.9}, {"t": 2.0, "strength": 0.5}], "each hit keeps its strength"
+    flare = lib.envelope(events=music.kicks, attack=0.0, decay=0.2)
+    assert flare.compute([0.5, 2.0]) == pytest.approx([0.9, 0.5]), "the peak is the hit's strength"
 
 
 def test_bars_run_downbeat_to_downbeat_to_the_end_and_phrases_group_them(audio: FakeSound):

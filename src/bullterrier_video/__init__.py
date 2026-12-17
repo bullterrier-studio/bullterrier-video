@@ -5,7 +5,7 @@ from importlib import metadata
 
 from ._native._core import Profile, scale
 from .errors import BullterrierVideoError, InvalidError, PortError
-from .music import Bar, Levels, Music, Phrase, Section
+from .music import Bar, Hit, Levels, Music, Phrase, Section
 from .piece import Addressed, Clip, Piece, RenderStats, render_all
 from .ramp import Ramp
 from .spans import Span, around_drop, bars, between, loudest, whole
@@ -20,6 +20,7 @@ __all__ = [
     "Clip",
     "Cut",
     "Dissolve",
+    "Hit",
     "InvalidError",
     "Levels",
     "Music",

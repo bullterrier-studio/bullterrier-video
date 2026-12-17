@@ -164,3 +164,10 @@ need a special case, and slice 2's transitions reading a clip a few frames past 
 costs about the pixels of the footage (209 ms at 1080 by 1920 against 106 ms at 720 by 1280, for a 720 by 1280 canvas), so decoding at the render's size is the next cost
 win (ffmpeg's `scale`, keyed by the size `render(size)` is asked for); not done in slice 1, which the plan measured as acceptable. *Memory:* scene's cache is the growth
 (2.5 MB a frame), so the caller bounds it with `Scene.with_cache_budget` (the knob scene added after BTVID-0013 asked for it); video does not reach into it.
+
+## Hits keep their strength, and doubled hits are not merged (2026-12-17, BTVID-0014)
+
+*Decided:* `Music.kicks`, `snares` and `hats` are lists of `Hit` dicts, `{"t", "strength"}`, as audio reports them. A dict, not a tuple or a class, because control's `events=` takes
+mappings with those keys: the list drives an envelope as it is, and video still imports no sibling type. *Not merged:* the detector can report one kick twice, about 30 ms apart; video
+passes them as given, because a merge needs a gap (a tunable video has no reason to own: a flam of two real hits is the same shape) and control's `thin(gap=...)` already merges by a gap the
+caller chooses. The cost of the double is a slightly higher envelope for 30 ms; the caller who minds thins.

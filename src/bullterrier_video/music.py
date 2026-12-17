@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, NamedTuple, TypedDict
 
 from .errors import InvalidError
 
@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
     from ._native._core import Music as _Music
 
-__all__ = ["Bar", "Levels", "Music", "Phrase", "Section"]
+__all__ = ["Bar", "Hit", "Levels", "Music", "Phrase", "Section"]
 
 
 class Section(NamedTuple):
@@ -36,6 +36,15 @@ class Phrase(NamedTuple):
 
     start: float
     end: float
+
+
+class Hit(TypedDict):
+    """One drum hit: `t` in the piece's seconds and `strength` from 0 (barely) to 1 (the loudest).
+
+    A plain dict, so a list of them goes straight into control's `events=` (`lib.envelope(events=m.kicks)`)."""
+
+    t: float
+    strength: float
 
 
 @dataclass(frozen=True)
@@ -99,20 +108,23 @@ class Music:
         """The strongest drop in the piece."""
         return self._native.drop()
 
-    @property
-    def kicks(self) -> list[float]:
-        """The kick drums."""
-        return self._native.hits("kick")
+    def _hits(self, kind: str) -> list[Hit]:
+        return [Hit(t=t, strength=strength) for t, strength in self._native.hits(kind)]
 
     @property
-    def snares(self) -> list[float]:
-        """The snares."""
-        return self._native.hits("snare")
+    def kicks(self) -> list[Hit]:
+        """The kick drums, each with its strength."""
+        return self._hits("kick")
 
     @property
-    def hats(self) -> list[float]:
-        """The hi-hats."""
-        return self._native.hits("hat")
+    def snares(self) -> list[Hit]:
+        """The snares, each with its strength."""
+        return self._hits("snare")
+
+    @property
+    def hats(self) -> list[Hit]:
+        """The hi-hats, each with its strength."""
+        return self._hits("hat")
 
     @property
     def sections(self) -> list[Section]:

@@ -20,7 +20,7 @@ dog = piece.clip("poster", poster("dog.jpg"))
 
 lv = m.band("bass")
 bass = btc.from_values(lv.values, lv.rate, start=lv.start)  # the song's levels are plain data; a signal is control's
-energy = 0.6 * bass + 0.4 * lib.envelope(events=btc.events(m.kicks), attack=0.0, decay=0.3)
+energy = 0.6 * bass + 0.4 * lib.envelope(events=m.kicks, attack=0.0, decay=0.3)
 growth = lib.accumulate(energy, per_second=0.05)  # only rises; the letters join when it reaches 1
 dog.set({"behind.drawing.seed": 7, "front.drawing.seed": 11})
 for layer in ("behind", "front"):

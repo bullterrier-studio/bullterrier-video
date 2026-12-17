@@ -16,7 +16,7 @@ pub(crate) struct FakeMusic {
     pub(crate) beats: Vec<Seconds>,
     pub(crate) downbeats: Vec<Seconds>,
     pub(crate) drops: Vec<Moment>,
-    pub(crate) kicks: Vec<Seconds>,
+    pub(crate) kicks: Vec<Moment>,
     pub(crate) sections: Vec<Section>,
     pub(crate) rate: f64,
     pub(crate) levels: Vec<f64>,
@@ -56,7 +56,7 @@ impl Music for FakeMusic {
     }
     fn hits(&self, hit: Hit) -> Result<Vec<Moment>, Error> {
         match hit {
-            Hit::Kick => Ok(self.kicks.iter().map(|&t| Moment { t, strength: 1.0 }).collect()),
+            Hit::Kick => Ok(self.kicks.clone()),
             _ => Err(Error::Port {
                 port: "music",
                 message: format!("no {hit:?} found"),

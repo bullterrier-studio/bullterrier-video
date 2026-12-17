@@ -11,7 +11,9 @@ fn music() -> FakeMusic {
     m.beats = (0..50).map(|i| f64::from(i) * 0.5).collect();
     m.downbeats = vec![0.0, 2.0, 4.0, 6.0, 8.0];
     m.drops = vec![Moment { t: 14.0, strength: 1.0 }];
-    m.kicks = vec![9.0, 10.5, 12.0, 21.0];
+    m.kicks = [(9.0, 0.2), (10.5, 0.9), (12.0, 0.5), (21.0, 1.0)]
+        .map(|(t, strength)| Moment { t, strength })
+        .to_vec();
     m.sections = vec![
         Section {
             start: 0.0,
@@ -47,8 +49,10 @@ fn every_time_is_in_piece_seconds_and_only_those_inside_the_span() {
     assert_eq!(song.beats(), Ok(vec![0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5]));
     assert_eq!(
         song.hits(Hit::Kick),
-        Ok(vec![0.0, 1.5, 3.0]),
-        "kicks at 9, 10.5, 12; 21 is outside"
+        Ok([(0.0, 0.2), (1.5, 0.9), (3.0, 0.5)]
+            .map(|(t, strength)| Moment { t, strength })
+            .to_vec()),
+        "kicks at 9, 10.5, 12 keep their strengths; 21 is outside"
     );
     assert_eq!(song.downbeats(), Ok(vec![]), "no downbeat of the fake falls in 9 to 13");
 }

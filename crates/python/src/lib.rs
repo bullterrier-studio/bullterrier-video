@@ -313,15 +313,16 @@ impl Music {
         self.0.drop().map_err(|e| raised(py, &e))
     }
 
-    /// The hits of one kind: `kick`, `snare` or `hat`.
-    fn hits(&self, py: Python<'_>, kind: &str) -> PyResult<Vec<f64>> {
+    /// The hits of one kind, `kick`, `snare` or `hat`, as `(time, strength)`.
+    fn hits(&self, py: Python<'_>, kind: &str) -> PyResult<Vec<(f64, f64)>> {
         let hit = match kind {
             "kick" => Hit::Kick,
             "snare" => Hit::Snare,
             "hat" => Hit::Hat,
             other => return Err(invalid(py, format!("a hit is kick, snare or hat, got `{other}`"))),
         };
-        self.0.hits(hit).map_err(|e| raised(py, &e))
+        let found = self.0.hits(hit).map_err(|e| raised(py, &e))?;
+        Ok(found.into_iter().map(|m| (m.t, m.strength)).collect())
     }
 
     /// The sections as `(start, end, label)`.

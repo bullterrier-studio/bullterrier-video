@@ -6,7 +6,7 @@ use crate::error::Error;
 use crate::ports::{Music, Sound};
 use crate::profile::whole_frames;
 use crate::span::Span;
-use crate::types::{Band, Hit, Seconds, Section};
+use crate::types::{Band, Hit, Moment, Seconds, Section};
 
 /// The levels of one band: `values` between zero and one at `rate` samples a second, the first at `start` seconds.
 #[derive(Debug, Clone, PartialEq)]
@@ -111,12 +111,22 @@ impl Song {
         Ok(self.within(self.music.downbeats()?))
     }
 
-    /// The hits of one kind inside the span.
+    /// The hits of one kind inside the span, each with the strength the music gave it. A hit the music reports twice
+    /// stays twice: nothing is merged.
     ///
     /// # Errors
     /// [`Error::Port`] when the hits cannot be found.
-    pub fn hits(&self, hit: Hit) -> Result<Vec<Seconds>, Error> {
-        Ok(self.within(self.music.hits(hit)?.into_iter().map(|m| m.t).collect()))
+    pub fn hits(&self, hit: Hit) -> Result<Vec<Moment>, Error> {
+        Ok(self
+            .music
+            .hits(hit)?
+            .into_iter()
+            .filter(|m| self.start <= m.t && m.t < self.end)
+            .map(|m| Moment {
+                t: m.t - self.start,
+                strength: m.strength,
+            })
+            .collect())
     }
 
     /// The strongest drop inside the span.
